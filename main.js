@@ -6,6 +6,8 @@ const { app, BrowserWindow, ipcMain, session, BrowserView, Menu, shell, dialog, 
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch(e) { return '1.1.0'; } })();
 const path  = require('path');
 const fs    = require('fs');
+const { requestAI } = require('./ai-request');
+const { startUIServer } = require('./ui-server');
 const { pathToFileURL } = require('url');
 
 // Set custom cache path to avoid access denied errors
@@ -161,97 +163,10 @@ const isBlocked = url => {
   } catch { return false; }
 };
 
-// ── Chrome UA (no Electron) ───────────────────────────────────────────────────
-const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
-
-// Script injected into every page to remove Electron fingerprints
-const UA_SPOOF_SCRIPT = `
-(function(){
-  try {
-    Object.defineProperty(navigator, 'webdriver', { get: () => undefined, configurable: true });
-    if (navigator.userAgentData) {
-      const brands = [
-        { brand: 'Not/A)Brand', version: '8' },
-        { brand: 'Chromium',    version: '136' },
-        { brand: 'Google Chrome', version: '136' },
-      ];
-      const uad = {
-        brands, mobile: false, platform: 'Windows',
-        getHighEntropyValues: async (hints) => ({
-          brands,
-          mobile: false,
-          platform: 'Windows',
-          architecture: 'x86', bitness: '64',
-          platformVersion: '10.0.0',
-          uaFullVersion: '136.0.0.0',
-          fullVersionList: brands.map(b => ({ brand: b.brand, version: b.version + '.0.0.0' })),
-        }),
-      };
-      Object.defineProperty(navigator, 'userAgentData', { get: () => uad, configurable: true });
-    }
-    // window.chrome — YouTube and Google services require specific properties
-    const _chromeMock = {
-      runtime: { id: undefined, connect: ()=>{}, sendMessage: ()=>{} },
-      loadTimes: () => ({ requestTime: Date.now()/1000, startLoadTime: Date.now()/1000,
-        commitLoadTime: Date.now()/1000, finishDocumentLoadTime: 0, finishLoadTime: 0,
-        firstPaintTime: 0, firstPaintAfterLoadTime: 0, navigationType: 'Other',
-        wasFetchedViaSpdy: true, wasNpnNegotiated: true, npnNegotiatedProtocol: 'h2',
-        wasAlternateProtocolAvailable: false, connectionInfo: 'h2' }),
-      csi: () => ({ startE: Date.now(), onloadT: Date.now(), pageT: 1, tran: 15 }),
-      app: { isInstalled: false, InstallState: {}, RunningState: {} },
-      webstore: { onInstallStageChanged: {}, onDownloadProgress: {} },
-    };
-    if (!window.chrome) {
-      Object.defineProperty(window, 'chrome', { get: () => _chromeMock, configurable: true });
-    } else {
-      try { if(!window.chrome.loadTimes) window.chrome.loadTimes = _chromeMock.loadTimes; } catch(e) {}
-      try { if(!window.chrome.csi) window.chrome.csi = _chromeMock.csi; } catch(e) {}
-    }
-
-    // ── WebAuthn / Passkey capability reporting ─────────────────────────────
-    // These methods tell sites (GitHub, Microsoft, Google) that passkeys work.
-    // Without them, sites silently skip passkey auth and show password forms.
-    try {
-      if(window.PublicKeyCredential) {
-        // isUserVerifyingPlatformAuthenticatorAvailable — Windows Hello / Touch ID
-        if(!window.PublicKeyCredential._isUVPAAPatched) {
-          window.PublicKeyCredential._isUVPAAPatched = true;
-          const _origUVPAA = window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable;
-          window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = function() {
-            // Call the real implementation — Electron/Chromium handles Windows Hello natively
-            return _origUVPAA ? _origUVPAA.call(this) : Promise.resolve(true);
-          };
-        }
-        // isConditionalMediationAvailable — for autofill-style passkeys (Chrome 108+)
-        if(!window.PublicKeyCredential._isCMAPatched) {
-          window.PublicKeyCredential._isCMAPatched = true;
-          const _origCMA = window.PublicKeyCredential.isConditionalMediationAvailable;
-          window.PublicKeyCredential.isConditionalMediationAvailable = function() {
-            return _origCMA ? _origCMA.call(this) : Promise.resolve(true);
-          };
-        }
-        // getClientCapabilities — Chrome 133+ API for capability detection
-        if(!window.PublicKeyCredential.getClientCapabilities) {
-          window.PublicKeyCredential.getClientCapabilities = function() {
-            return Promise.resolve({
-              'conditionalCreate': true,
-              'conditionalGet': true,
-              'hybridTransport': true,
-              'passkeyPlatformAuthenticator': true,
-              'userVerifyingPlatformAuthenticator': true,
-              'relatedOrigins': false,
-              'signalAllAcceptedCredentials': false,
-              'signalCurrentUserDetails': false,
-              'signalUnknownCredential': false,
-            });
-          };
-        }
-      }
-    } catch(_ign) {}
-
-  } catch(_) {}
-})();
-`;
+// Report the engine actually rendering the page so sites select supported features.
+const CHROME_UA = app.userAgentFallback
+  .replace(/\sElectron\/\S+/g, '')
+  .replace(/\snova-browser\/\S+/gi, '');
 
 // ── Session hooks ─────────────────────────────────────────────────────────────
 // Electron keeps ONE listener per webRequest event per session: registering a
@@ -259,9 +174,6 @@ const UA_SPOOF_SCRIPT = `
 // HTTPS-Only used to switch off the tracker blocker). So every rule lives here,
 // installed exactly once per session.
 const _hookedSessions = new WeakSet();
-const STRIP_RESPONSE_HEADERS = new Set([
-  'x-frame-options', 'cross-origin-opener-policy', 'cross-origin-embedder-policy',
-]);
 const isLocalHost = h => h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.local');
 
 function installSessionHooks(ses) {
@@ -294,13 +206,8 @@ function installSessionHooks(ses) {
     cb({ requestHeaders: h });
   });
 
-  ses.webRequest.onHeadersReceived((details, cb) => {
-    const h = {};
-    for (const [k, v] of Object.entries(details.responseHeaders || {})) {
-      if (!STRIP_RESPONSE_HEADERS.has(k.toLowerCase())) h[k] = v;
-    }
-    cb({ responseHeaders: h });
-  });
+  // Response security headers (COOP/COEP/X-Frame-Options) are left intact: they
+  // enable cross-origin-isolated features and protect against clickjacking.
 
   // Dev-mode network log (onCompleted / onErrorOccurred only)
   _hookNetworkMonitor(ses);
@@ -349,6 +256,9 @@ const isPrivateTab = (ctx, tabId) => ctx.isPrivate || ctx.privateTabIds.has(tabI
 
 // ── Window contexts ───────────────────────────────────────────────────────────
 const windowContexts = new Map();
+let uiServer;
+let legacyPreferences = {};
+let starting = true;
 let ctxIdCounter = 0;
 const getCtx = sender => windowContexts.get(sender.id);
 
@@ -366,6 +276,23 @@ function isSafeURL(url) {
 }
 
 // ── Create Window ─────────────────────────────────────────────────────────────
+async function readLegacyPreferences() {
+  const migration = new BrowserWindow({ show: false, webPreferences: {
+    nodeIntegration: false, contextIsolation: true, sandbox: true,
+  } });
+  try {
+    await migration.loadURL(pathToFileURL(path.join(__dirname, 'storage-migration.html')).href);
+    return await migration.webContents.executeJavaScript(`Object.fromEntries(
+      Object.keys(localStorage).filter(key => key.startsWith('nova')).map(key => [key, localStorage.getItem(key)])
+    )`);
+  } catch { return {}; }
+  finally { migration.destroy(); }
+}
+ipcMain.on('get-legacy-preferences', event => {
+  const ctx = getCtx(event.sender);
+  event.returnValue = ctx && !ctx.isPrivate ? legacyPreferences : {};
+});
+
 function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   const ctxId   = ++ctxIdCounter;
   const privSes = isPrivate
@@ -403,7 +330,7 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   windowContexts.set(wcId, ctx);
 
   win.once('ready-to-show', () => { win.show(); win.focus(); });
-  setTimeout(() => { if (!win.isVisible()) { win.show(); win.focus(); } }, 2000);
+  setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } }, 2000);
 
   win.webContents.on('did-finish-load', () => {
     win.webContents.send('init', {
@@ -415,7 +342,13 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
     });
   });
   win.webContents.on('console-message', (_e, _l, m) => console.log(`[UI:${ctxId}]`, m));
-  win.on('resize',     () => repositionView(ctx));
+  win.on('resize', () => {
+    if (ctx._popupOpen) {
+      setPopupVisible(ctx, false);
+      win.webContents.send('close-browser-popups');
+    }
+    repositionView(ctx);
+  });
   // Restoring from minimize: re-layout and force a repaint (twice — Windows
   // reports the final size a moment after 'restore')
   const refreshSoon = () => { refreshViews(ctx); setTimeout(() => refreshViews(ctx), 250); };
@@ -435,10 +368,26 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   win.on('unmaximize', () => win.webContents.send('win-state', { maximized: false }));
   win.on('closed',     () => { windowContexts.delete(wcId); });
 
-  // UA, tracker blocking, HTTPS-only, GPC and header stripping for this session
+  // UA, tracker blocking, HTTPS-only, GPC rules for this session (one listener per event)
   installSessionHooks(privSes);
 
-  const htmlURL = pathToFileURL(path.join(UI_DIR, 'index.html')).href;
+  // Preserve response policies: COOP/COEP enable cross-origin-isolated features.
+  const htmlURL = uiServer.origin + '/index.html';
+  win.webContents.on('will-navigate', (event, target) => {
+    if (new URL(target).origin !== uiServer.origin) event.preventDefault();
+  });
+  // Auth SDKs own their popup URL, state and postMessage exchange.
+  win.webContents.setWindowOpenHandler(({ url }) => ({
+    action: url === 'about:blank' || /^https:\/\//i.test(url) ? 'allow' : 'deny',
+    overrideBrowserWindowOptions: {
+      width: 520, height: 720, autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload-page.js'),
+        nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
+      },
+    },
+  }));
+  win.webContents.on('did-create-window', child => child.setMenu(null));
   win.loadURL(htmlURL).catch(err => console.error('[Nova] Load error:', err));
 
   // ── Close confirmation ─────────────────────────────────────────────────────
@@ -468,46 +417,24 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
 }
 
 // ── View layout ───────────────────────────────────────────────────────────────
-function getContentBounds(ctx, side='full') {
+function getContentBounds(ctx, side = 'full') {
   const [w, h] = ctx.mainWindow.getContentSize();
-  // In fullscreen: BrowserView fills entire window (0,0 to w,h)
-  if (ctx.mainWindow.isFullScreen()) {
-    if (side === 'left')  { const lw = Math.floor(w * (ctx.splitRatio||0.5)); return { x:0, y:0, width:lw, height:h }; }
-    if (side === 'right') { const lw = Math.floor(w * (ctx.splitRatio||0.5)); return { x:lw+4, y:0, width:w-lw-4, height:h }; }
-    return { x: 0, y: 0, width: w, height: h };
+  const fullscreen = ctx.mainWindow.isFullScreen();
+  const top = fullscreen ? 0 : (ctx.chromeHeight ?? 88) + (ctx.viewExtraTop || 0) + (ctx.panelExtraTop || 0);
+  const y = Math.min(h, Math.max(0, Math.ceil(top)));
+  const x = fullscreen ? 0 : Math.min(w, Math.max(0, ctx.verticalTabWidth || 0));
+  const width = Math.max(0, w - x - (fullscreen ? 0 : ctx.sidebarWidth || 0));
+  const height = Math.max(0, h - y - (fullscreen ? 0 : ctx.statusBarHeight ?? 22));
+  if (ctx.splitActive && side !== 'full') {
+    const gap = Math.min(4, width);
+    const leftWidth = Math.floor((width - gap) * (ctx.splitRatio ?? 0.5));
+    if (side === 'left') return { x, y, width: leftWidth, height };
+    return { x: x + leftWidth + gap, y, width: width - gap - leftWidth, height };
   }
-  // Normal mode: CRITICAL clamp so BrowserView NEVER overlaps navbar/toolbar
-  const rawTop = (ctx.chromeHeight || 88) + (ctx.viewExtraTop||0) + (ctx.panelExtraTop||0);
-  // Safety clamp: BrowserView must NEVER start above 60px
-  // If chromeHeight is 0 (not yet received), use safe default of 88px
-  const TOP = Math.max(84, rawTop || 88); // 84 = tabbar(40) + navbar(44) minimum
-  const BOT = 22; // status bar height
-  const H = Math.max(0, h - TOP - BOT);
-  if (ctx.splitActive) {
-    const ratio = ctx.splitRatio || 0.5;
-    const divW = 4;
-    const leftW = Math.floor((w - divW) * ratio);
-    const rightW = w - divW - leftW;
-    if (side === 'left')  return { x: 0,           y: TOP, width: leftW,  height: H };
-    if (side === 'right') return { x: leftW + divW, y: TOP, width: rightW, height: H };
-  }
-  const SW = ctx.sidebarWidth || 0;  // sidebar takes right edge
-  return { x: 0, y: TOP, width: Math.max(200, w - SW - (ctx.verticalTabWidth||0)), height: H };
+  return { x, y, width, height };
 }
-// Tell the UI where the page sits, so its overlay manager knows when a menu or
-// panel would be covered by the (native, always-on-top) page layer.
-function sendViewBounds(ctx) {
-  if (ctx.mainWindow.isDestroyed()) return;
-  const rects = [];
-  const a = ctx.activeViewId && ctx.views.get(ctx.activeViewId);
-  if (a && !a._awaitingPaint) rects.push(getContentBounds(ctx, ctx.splitActive ? 'left' : 'full'));
-  const s = ctx.splitActive && ctx.splitSecondaryId && ctx.views.get(ctx.splitSecondaryId);
-  if (s && !s._awaitingPaint) rects.push(getContentBounds(ctx, 'right'));
-  ctx.mainWindow.webContents.send('view-bounds', rects);
-}
-// Hidden pages (under a menu, or not painted yet) are parked just right of the
-// window at their REAL size. Shrinking them (the old 100px strip below the window)
-// made every page re-layout — videos resized, scroll jumped — each time a menu opened.
+// A page that has not painted yet (Chrome-style paint holding) is parked just right
+// of the window at its REAL size, so it lays out correctly before being revealed.
 function parkedBounds(ctx, side) {
   const b = getContentBounds(ctx, side);
   const [w] = ctx.mainWindow.getContentSize();
@@ -515,16 +442,17 @@ function parkedBounds(ctx, side) {
 }
 function placeView(ctx, v, side) {
   if (!v || v.webContents.isDestroyed()) return;
-  v.setBounds((ctx._overlayOpen || v._awaitingPaint) ? parkedBounds(ctx, side) : getContentBounds(ctx, side));
+  v.setBounds(v._awaitingPaint ? parkedBounds(ctx, side) : getContentBounds(ctx, side));
 }
 function repositionView(ctx) {
   if (ctx.mainWindow.isDestroyed()) return;
   // Minimized windows report a tiny/zero size — laying out now would collapse the page
   if (ctx.mainWindow.isMinimized()) return;
-  if (!ctx.activeViewId) { sendViewBounds(ctx); return; }
+  // Pages are detached while an overlay/dialog/toolbar popup is showing
+  if (ctx._overlayOpen || ctx._popupOpen) return;
+  if (!ctx.activeViewId) return;
   placeView(ctx, ctx.views.get(ctx.activeViewId), ctx.splitActive ? 'left' : 'full');
   if (ctx.splitActive && ctx.splitSecondaryId) placeView(ctx, ctx.views.get(ctx.splitSecondaryId), 'right');
-  sendViewBounds(ctx);
 }
 // After minimize/restore (or a GPU reset) Windows can leave the page layer blank
 // until something forces a repaint: re-apply bounds and invalidate the pages.
@@ -550,7 +478,7 @@ function sendNavState(ctx, tabId, view) {
 }
 
 // ── Create BrowserView ────────────────────────────────────────────────────────
-function createView(ctx, tabId, url) {
+function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // Replacing a view for the same tab (e.g. after visiting the new tab page): destroy the old one
   if (ctx.views.has(tabId)) destroyView(ctx, tabId);
   const tabIsPrivate = isPrivateTab(ctx, tabId);
@@ -560,28 +488,30 @@ function createView(ctx, tabId, url) {
   const view = new BrowserView({
     webPreferences: {
       preload: path.join(__dirname, 'preload-page.js'),
-      contextIsolation: false,
+      contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false,     // YouTube CDN (googlevideo.com) needs cross-origin media
-      // MUST stay true: contextIsolation:false + sandbox:false made YouTube's player
-      // fail to load any video opened inside the site (and Shorts) until a refresh.
-      // preload-page.js only uses ipcRenderer, which works in a sandboxed preload.
+      webSecurity: true,
       sandbox: true,
       session: ses,
-      allowRunningInsecureContent: true,   // mixed-content media (some video CDNs)
-      experimentalFeatures: true,          // enables newer media APIs
-      enableBlinkFeatures: 'PictureInPicture,MediaSession', // PiP + media controls
       javascript: _jsEnabled,
     },
   });
+  const initialZoom = zoom > 0 && zoom <= 3 ? zoom : zoom / 100;
+  // Match Chromium's default page canvas instead of revealing Nova's placeholder.
+  view.setBackgroundColor('#ffffff');
+  view.webContents.setZoomFactor(Number.isFinite(initialZoom) && initialZoom > 0 ? Math.max(0.3, Math.min(initialZoom, 3)) : 1);
   view.webContents.setUserAgent(CHROME_UA);
-  // YouTube checks session-level UA too (2nd arg is Accept-Language, not a UA)
-  try { ses.setUserAgent(CHROME_UA); } catch(e) {}
+  // YouTube checks session-level UA too
+  ses.setUserAgent(CHROME_UA);
+  // All bounds are managed by repositionView, including split panes and overlays.
+  view.setAutoResize({ width: false, height: false });
   // Chrome-style "paint holding": the new page stays parked (the user keeps seeing
   // what was there — e.g. the New Tab page) until it has content, instead of an
   // empty placeholder while it loads.
-  view._awaitingPaint = true;
-  view.setBounds(parkedBounds(ctx, 'full'));
+  // Only when leaving the New Tab page (renderer asks via holdPaint); split panes,
+  // restored tabs and tabs opened from links show immediately.
+  view._awaitingPaint = !!holdPaint;
+  view.setBounds(view._awaitingPaint ? parkedBounds(ctx, 'full') : getContentBounds(ctx));
   const reveal = () => {
     if (!view._awaitingPaint || view.webContents.isDestroyed()) return;
     // Navigation that produced no page (e.g. a link that only starts a download)
@@ -595,7 +525,8 @@ function createView(ctx, tabId, url) {
     if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) repositionView(ctx);
     if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('tab-revealed', { tabId });
   };
-  view._revealTimer = setTimeout(reveal, 15000);                          // never hold forever
+  view._reveal = reveal;
+  if (view._awaitingPaint) view._revealTimer = setTimeout(reveal, 15000); // never hold forever
   view.webContents.on('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
   view.webContents.on('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
     clearTimeout(view._revealTimer); view._revealTimer = setTimeout(reveal, 700);
@@ -622,26 +553,6 @@ function createView(ctx, tabId, url) {
 
   const send = (ch, d) => { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send(ch, d); };
 
-  // Inject UA spoof into every page (fixes Google sign-in)
-  view.webContents.on('dom-ready', async () => {
-    // 1. Spoof UA fingerprint on every page load
-    try { await view.webContents.executeJavaScript(UA_SPOOF_SCRIPT); } catch(err) {}
-    // 2. Unlock autoplay for media (YouTube, Spotify, etc.)
-    try {
-      await view.webContents.executeJavaScript(`
-        if(document.featurePolicy && !document.featurePolicy.allowsFeature('autoplay')) {
-          // Feature policy blocks autoplay — we can't override from page context
-          // but the Electron flags above should handle this
-        }
-        // YouTube bot detection: do NOT override navigator.plugins
-        // Overriding it with plain objects breaks YouTube's MimeTypeArray check
-        // and causes the video pipeline to fail with a black screen.
-      `);
-    } catch(e) {}
-
-    // Dialog interception is handled by preload-page.js (proper IPC approach)
-  });
-
   view.webContents.on('did-navigate', (e, u) => {
     // Our own error page is a data: URL — keep showing the URL that failed, and keep it out of history
     if (u && u.startsWith('data:') && view._errorUrl) {
@@ -656,7 +567,8 @@ function createView(ctx, tabId, url) {
     if (!tabIsPrivate && u && !/^(about|chrome|devtools|data|blob):/i.test(u))
       pushHistory(u, title, null, tabIsPrivate);
   });
-  view.webContents.on('did-navigate-in-page', (e, u) => {
+  view.webContents.on('did-navigate-in-page', (e, u, isMainFrame) => {
+    if (!isMainFrame) return;
     send('tab-navigated', { tabId, url: u, title: view.webContents.getTitle() });
     sendNavState(ctx, tabId, view);
   });
@@ -673,8 +585,7 @@ function createView(ctx, tabId, url) {
   view.webContents.on('did-start-loading',   ()    => send('tab-loading', { tabId, loading: true  }));
   view.webContents.on('did-stop-loading',    ()    => { send('tab-loading', { tabId, loading: false }); sendNavState(ctx, tabId, view); });
   view.webContents.on('did-fail-load', (e, code, desc, failUrl, isMainFrame) => {
-    // A failed iframe/ad must not replace the whole page with the error page
-    if (!isMainFrame) return;
+    if (!isMainFrame) return; // A failed embed must not replace its parent page.
     // -3 = ERR_ABORTED (user nav/redirect), 0 = no error — ignore both
     if (code === -3 || code === 0) return;
     // Don't inject on internal protocols
@@ -685,7 +596,10 @@ function createView(ctx, tabId, url) {
     send('tab-navigated', { tabId, url: failUrl, title: 'Page unavailable' });
     send('tab-loading', { tabId, loading: false });
     // Dead VPN proxy: switch proxy (or go direct) and retry this tab automatically
-    if (PROXY_ERROR_CODES.has(code) && vpnState.get(ctx.id)?.active) vpnFailover(ctx, tabId);
+    if (PROXY_ERROR_CODES.has(code) && vpnState.get(ctx.id)?.active) {
+      (ctx._vpnFailedTabs ||= new Set()).add(tabId);
+      vpnCheckOrFailover(ctx, vpnState.get(ctx.id));
+    }
   });
   view.webContents.on('found-in-page', (e, r) => {
     send('find-result', { tabId, active: r.activeMatchOrdinal, total: r.matches });
@@ -789,7 +703,7 @@ function createView(ctx, tabId, url) {
     // All blocking happens at the webRequest level via isBlocked()
   });
 
-  // alert/confirm/prompt are handled by preload-page.js → 'page-dialog-sync'
+  // alert/confirm/prompt use Chromium's native dialogs (pages are context-isolated)
 
   // ── beforeunload / will-prevent-unload ───────────────────────────────────
   // The decision must be made synchronously: calling event.preventDefault()
@@ -891,8 +805,9 @@ function createView(ctx, tabId, url) {
 // ── Show / destroy ────────────────────────────────────────────────────────────
 function showView(ctx, id) {
   ctx.views.forEach(v => ctx.mainWindow.removeBrowserView(v));
-  // While a menu/panel/dialog is open, or before the page has painted, it stays
-  // parked off-window (placeView) — switching tabs used to drop the page on top of an open panel
+  ctx.activeViewId = id && ctx.views.has(id) ? id : null;
+  // While a dialog or toolbar popup is open the pages stay detached (re-attached on close)
+  if (ctx._overlayOpen || ctx._popupOpen) return;
   if (id && ctx.views.has(id)) {
     ctx.mainWindow.addBrowserView(ctx.views.get(id));
     ctx.activeViewId = id;
@@ -910,7 +825,6 @@ function showView(ctx, id) {
     ctx.mainWindow.addBrowserView(sv);
     placeView(ctx, sv, 'right');
   }
-  sendViewBounds(ctx);
 }
 function destroyView(ctx, id) {
   const v = ctx.views.get(id);
@@ -1049,10 +963,10 @@ const isNewTabURL = url => !url || url === 'nova://newtab' || url === 'about:new
 // Renderer tells us whether a tab is private; remember it before any view is created
 const notePrivate = (ctx, tabId, isPrivate) => { if (isPrivate) ctx.privateTabIds.add(tabId); };
 
-ipcMain.on('tab-created',   (e, { tabId, url, isPrivate }) => {
+ipcMain.on('tab-created',   (e, { tabId, url, isPrivate, zoom }) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
   notePrivate(ctx, tabId, isPrivate);
-  if (!isNewTabURL(url) && isSafeURL(url)) createView(ctx, tabId, url);
+  if (!isNewTabURL(url) && isSafeURL(url)) createView(ctx, tabId, url, zoom);
 });
 ipcMain.on('tab-closed',    (e, { tabId }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
@@ -1064,14 +978,21 @@ ipcMain.on('tab-selected',  (e, { tabId, url, isPrivate }) => {
   if(isNewTabURL(url)) showView(ctx,null);
   else { if(!ctx.views.has(tabId)) createView(ctx,tabId,url); showView(ctx,tabId); }
 });
-ipcMain.on('navigate', (e, { tabId, url, isPrivate }) => {
+ipcMain.on('navigate', (e, { tabId, url, isPrivate, zoom, holdPaint }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
   notePrivate(ctx, tabId, isPrivate);
-  // Back to the new tab page: drop the page's view so it can't cover the NTP
-  if (isNewTabURL(url)) { destroyView(ctx, tabId); showView(ctx, null); return; }
+  // Back to the New Tab page: detach the page (kept, so Back history survives)
+  if (isNewTabURL(url)) { showView(ctx, null); return; }
+  if (!isSafeURL(url)) return;
   const v=ctx.views.get(tabId);
-  if(!v) { createView(ctx,tabId,url); showView(ctx,tabId); }
+  if(!v) { createView(ctx,tabId,url,zoom,{ holdPaint }); showView(ctx,tabId); }
   else {
+    // Leaving the New Tab page in a tab that already has a page: keep showing the NTP
+    // until the new page paints, instead of flashing the old page first.
+    if (holdPaint && v._reveal) {
+      v._awaitingPaint = true;
+      clearTimeout(v._revealTimer); v._revealTimer = setTimeout(v._reveal, 15000);
+    }
     if(isSafeURL(url)) { v._errorUrl = null; v.webContents.loadURL(url).catch(()=>{}); }
     showView(ctx,tabId);
   }
@@ -1123,30 +1044,21 @@ ipcMain.on('split-open', (e, { primaryTabId, secondaryTabId }) => {
   // Create secondary view if needed
   if (!ctx.views.has(secondaryTabId)) createView(ctx, secondaryTabId, 'nova://newtab');
   repositionView(ctx);
-  // Show secondary view
-  const sv = ctx.views.get(secondaryTabId);
-  if (sv) { ctx.mainWindow.addBrowserView(sv); placeView(ctx, sv, 'right'); }
+  showView(ctx, ctx.activeViewId);
 });
 ipcMain.on('split-close', (e) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
   ctx.splitActive = false;
   ctx.splitSecondaryId = null;
   repositionView(ctx);
-  // Remove secondary views from window
-  ctx.mainWindow.webContents; // ensure not destroyed
-  ctx.views.forEach((v, id) => {
-    if (id !== ctx.activeViewId) ctx.mainWindow.removeBrowserView(v);
-  });
-  if (ctx.activeViewId && ctx.views.has(ctx.activeViewId)) {
-    ctx.mainWindow.addBrowserView(ctx.views.get(ctx.activeViewId));
-  }
+  showView(ctx, ctx.activeViewId);
 });
 ipcMain.on('split-resize', (e, { dx }) => {
   const ctx = getCtx(e.sender); if (!ctx || !ctx.splitActive) return;
-  const [w] = ctx.mainWindow.getContentSize();
-  const curLeftW = (w - 4) * (ctx.splitRatio || 0.5);
-  const newLeftW = Math.max(200, Math.min(w - 204, curLeftW + dx));
-  ctx.splitRatio = newLeftW / (w - 4);
+  if (!Number.isFinite(dx)) return;
+  const width = Math.max(1, getContentBounds(ctx).width - 4);
+  const curLeftW = width * (ctx.splitRatio ?? 0.5);
+  ctx.splitRatio = Math.max(0.2, Math.min(0.8, (curLeftW + dx) / width));
   repositionView(ctx);
 });
 ipcMain.on('split-navigate', (e, { url }) => {
@@ -1278,14 +1190,23 @@ async function vpnCheckOrFailover(ctx, st) {
   st.checking = true;
   const ok = await probeProxy(vpnSessions(ctx)[0], 6000).catch(() => false);
   st.checking = false;
-  if (!ok && vpnState.get(ctx.id) === st) vpnFailover(ctx);
+  if (vpnState.get(ctx.id) !== st) return;
+  if (!ok) { vpnFailover(ctx); return; }
+  // Proxy is alive after all: just retry the tabs whose page failed to load
+  const failed = ctx._vpnFailedTabs || new Set(); ctx._vpnFailedTabs = new Set();
+  failed.forEach(id => { const v = ctx.views.get(id); if (v && v._errorUrl && !v.webContents.isDestroyed()) reloadView(v, false); });
 }
 function vpnNoteError(ses, details) {
   if (!vpnState.size || !details?.error) return;  windowContexts.forEach(ctx => {
     const st = vpnState.get(ctx.id);
     if (!st?.active || st.failing || !vpnSessions(ctx).includes(ses)) return;
     const tabId = details.webContentsId != null ? tabIdForWebContents(ctx, details.webContentsId) : null;
-    if (PROXY_ERROR_RE.test(details.error)) { vpnFailover(ctx, tabId); return; }
+    // Free proxies drop the odd request while still working: confirm it is dead
+    // with a probe before switching (switching on one error caused false failovers)
+    if (PROXY_ERROR_RE.test(details.error)) {
+      if (tabId != null) (ctx._vpnFailedTabs ||= new Set()).add(tabId);
+      vpnCheckOrFailover(ctx, st); return;
+    }
     if (FLAKY_ERROR_RE.test(details.error)) {
       const now = Date.now();
       st.errs = (st.errs || []).filter(t => now - t < 10000); st.errs.push(now);
@@ -1382,13 +1303,6 @@ ipcMain.on('page-dialog-sync', (e, payload) => {
 });
 ipcMain.handle('page-dialog-async', (e, payload) => requestPageDialog(e.sender, payload));
 
-
-// ══════════════════════════════════════════════════════════════════════════════
-// GOOGLE OAUTH — Opens a dedicated BrowserWindow for Google sign-in
-// Avoids "requested action is invalid" from file:// redirect URIs
-// Flow: main creates a popup → loads Google OAuth → intercepts redirect →
-//       extracts ID token → sends back to renderer → signInWithCredential
-// ══════════════════════════════════════════════════════════════════════════════
 
 // ══════════════════════════════════════════════════════════════════════════════
 // PASSKEY / WEBAUTHN — Windows Hello, Touch ID, FIDO2 security keys
@@ -1547,7 +1461,8 @@ ipcMain.handle('set-device-emulation', async (e, { device }) => {
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     if (device === 'desktop') {
       await wc.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
-      await wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: '' });
+      await wc.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: CHROME_UA });
       wc.setUserAgent(CHROME_UA);
     } else {
       await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -1556,10 +1471,8 @@ ipcMain.handle('set-device-emulation', async (e, { device }) => {
         fitWindow: false,
       });
       await wc.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: preset.mobile });
-      if (preset.ua) {
-        await wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: preset.ua });
-        wc.setUserAgent(preset.ua);
-      }
+      await wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: preset.ua || CHROME_UA });
+      wc.setUserAgent(preset.ua || CHROME_UA);
     }
     return { ok: true, device, preset };
   } catch(err) {
@@ -1907,113 +1820,70 @@ setInterval(() => { windowContexts.forEach(ctx => saveSession(ctx)); }, 30000);
 ipcMain.on('split-divider-drag', (e, { ratio }) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
   ctx.splitRatio = Math.max(0.2, Math.min(0.8, ratio || 0.5));
-  const pv = ctx.views.get(ctx.activeViewId);
-  const sv = ctx.views.get(ctx.splitSecondaryId);
-  placeView(ctx, pv, 'left');
-  placeView(ctx, sv, 'right');
-});
-
-ipcMain.handle('open-google-auth', async (e) => {
-  return new Promise((resolve) => {
-    const authWin = new BrowserWindow({
-      width: 500, height: 680, title: 'Sign in with Google',
-      show: true, modal: false, center: true,
-      webPreferences: { nodeIntegration: false, contextIsolation: true },
-    });
-
-    // Build the Firebase auth URL that handles Google OAuth
-    const authUrl = 'https://nova-browser-1b7b4.firebaseapp.com/__/auth/handler?' +
-      new URLSearchParams({
-        apiKey: 'AIzaSyA3fZnbyhG6ZW7iVT1EypSadeT2aUO0Jco',
-        appName: '[DEFAULT]',
-        authType: 'signInViaPopup',
-        redirectUrl: 'https://nova-browser-1b7b4.firebaseapp.com/__/auth/handler',
-        providerId: 'google.com',
-        scopes: 'profile,email',
-        eventId: Date.now().toString(),
-        v: '10.7.1',
-      }).toString();
-
-    authWin.loadURL(authUrl);
-
-    // Intercept navigation to catch the token in the redirect
-    authWin.webContents.on('did-navigate', (ev, url) => {
-      if (url.includes('access_token') || url.includes('id_token')) {
-        try {
-          const params = new URL(url.includes('#') ? url.replace('#', '?') : url).searchParams;
-          const idToken = params.get('id_token');
-          const accessToken = params.get('access_token');
-          if (idToken || accessToken) {
-            resolve({ idToken, accessToken });
-            authWin.close();
-            return;
-          }
-        } catch {}
-      }
-      // Firebase auth handler finishes — try to extract token from page
-      if (url.includes('firebaseapp.com/__/auth/handler')) {
-        setTimeout(() => {
-          if (authWin.isDestroyed()) return;
-          authWin.webContents.executeJavaScript(`
-            (function(){
-              try {
-                const data = JSON.parse(window.__firestoreTokens || '{}');
-                return data;
-              } catch { return null; }
-            })()
-          `).then(data => {
-            if (data?.idToken) { if (!authWin.isDestroyed()) authWin.close(); resolve(data); }
-          }).catch(() => {});
-        }, 1500);
-      }
-    });
-
-    // If user closes the window without signing in
-    authWin.on('closed', () => resolve(null));
-
-    // Timeout after 5 minutes
-    const timeout = setTimeout(() => { try { if (!authWin.isDestroyed()) authWin.close(); } catch {} resolve(null); }, 300000);
-    authWin.on('closed', () => clearTimeout(timeout));
-  });
+  repositionView(ctx);
 });
 
 // ── Dialog visibility: hide BrowserView while dialog is showing ──────────────
-// Since BrowserView is a native OS layer above ALL HTML, we must move it
-// completely below the visible area while dialogs, auth modals, etc. are showing.
-// The UI's overlay manager sends these whenever a menu, panel or dialog starts or
-// stops overlapping the page. Before moving the page away we screenshot it, so the
-// UI can show the picture behind the panel instead of an empty area.
-ipcMain.on('overlay-show', async (e) => {
-  const ctx = getCtx(e.sender); if(!ctx) return;
-  if (ctx._overlayOpen) return;
-  ctx._overlayOpen = true;
-  const seq = ctx._overlaySeq = (ctx._overlaySeq || 0) + 1;
-  const shots = [];
-  const ids = [ctx.activeViewId, ctx.splitActive ? ctx.splitSecondaryId : null];
-  for (const [i, id] of ids.entries()) {
-    const v = id && ctx.views.get(id);
-    if (!v || v.webContents.isDestroyed() || v._awaitingPaint) continue;
-    try {
-      // capturePage() can hang when the window isn't painting (occluded / just
-      // restored) — never let that keep the page on top of the menu
-      const img = await Promise.race([v.webContents.capturePage(), new Promise(r => setTimeout(() => r(null), 300))]);
-      if (img && !img.isEmpty()) shots.push({ bounds: getContentBounds(ctx, ctx.splitActive ? (i ? 'right' : 'left') : 'full'), dataUrl: img.toDataURL() });
-    } catch {}
+// BrowserView surfaces sit above HTML. Hold their last painted frame under a
+// toolbar popup, without moving the page or changing its viewport and scroll.
+async function setPopupVisible(ctx, visible) {
+  if (!!ctx._popupOpen === visible) return;
+  ctx._popupOpen = visible;
+  const revision = ctx._popupRevision = (ctx._popupRevision || 0) + 1;
+  const ui = ctx.mainWindow.webContents;
+  if (!visible) {
+    showView(ctx, ctx.activeViewId);
+    ui.send('popup-frame', { revision, frames: [] });
+    return;
   }
-  // Overlay already closed again while we were capturing
-  if (!ctx._overlayOpen || seq !== ctx._overlaySeq || ctx.mainWindow.isDestroyed()) return;
-  ctx.mainWindow.webContents.send('page-snapshot', shots);
-  // Move BrowserViews completely off-screen (below the window)
-  repositionView(ctx); // _overlayOpen is set, so placeView parks the page(s) off-window at full size
+  const views = ctx.mainWindow.getBrowserViews().filter(v => !v._awaitingPaint);
+  // capturePage() can hang when the window isn't painting (occluded / just restored):
+  // never let it block the popup.
+  const capture = view => Promise.race([view.webContents.capturePage(), new Promise(r => setTimeout(() => r(null), 400))])
+    .then(img => (img && !img.isEmpty()) ? { bounds: view.getBounds(), image: img.toDataURL() } : null)
+    .catch(() => null);
+  const frames = (await Promise.all(views.map(capture))).filter(Boolean);
+  if (ctx.mainWindow.isDestroyed() || revision !== ctx._popupRevision) return;
+  if (!frames.length) {
+    // No preview available: still detach the page so the popup stays visible.
+    // (Closing the popup here made menus flash open and shut.)
+    ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+    return;
+  }
+  ui.send('popup-frame', { revision, frames });
+}
+ipcMain.on('popup-visible', (e, { visible }) => {
+  const ctx = getCtx(e.sender);
+  if (ctx) setPopupVisible(ctx, visible === true);
 });
-ipcMain.on('overlay-hide', (e) => {
+ipcMain.on('popup-frame-ready', (e, { revision }) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx?._popupOpen || revision !== ctx._popupRevision) return;
+  // Wait for the renderer to paint the replacement before detaching native views.
+  ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+});
+
+// Full-page dialogs can hide the web surface directly.
+ipcMain.on('overlay-show', (e, { owner = 'legacy' } = {}) => {
   const ctx = getCtx(e.sender); if(!ctx) return;
-  if (!ctx._overlayOpen) return;
-  ctx._overlayOpen = false;
-  ctx._overlaySeq = (ctx._overlaySeq || 0) + 1;
-  repositionView(ctx); // restore normal position
-  // The page is back on top; drop the screenshot a frame later (no flash)
-  setTimeout(() => { if (!ctx.mainWindow.isDestroyed() && !ctx._overlayOpen) ctx.mainWindow.webContents.send('page-snapshot', []); }, 60);
+  if (!ctx._overlayOwners) ctx._overlayOwners = new Set();
+  ctx._overlayOwners.add(owner);
+  ctx._overlayOpen = true;
+  // Detach native surfaces without changing the page viewport or scroll layout.
+  ctx.views.forEach(v => {
+    ctx.mainWindow.removeBrowserView(v);
+  });
+});
+ipcMain.on('overlay-hide', (e, { owner = 'legacy' } = {}) => {
+  const ctx = getCtx(e.sender); if(!ctx) return;
+  ctx._overlayOwners?.delete(owner);
+  ctx._overlayOpen = !!ctx._overlayOwners?.size;
+  showView(ctx, ctx.activeViewId);
+});
+
+ipcMain.handle('ai-request', (e, request) => {
+  if (!getCtx(e.sender)) throw new Error('AI requests are only available in the browser interface.');
+  return requestAI(request, (url, options) => net.fetch(url, options));
 });
 
 // ── Dialog response from renderer ────────────────────────────────────────────
@@ -2046,7 +1916,14 @@ ipcMain.on('panel-close', (e) => {
   repositionView(ctx);
 });
 ipcMain.on('resize-view',    (e, { extraTop }) => { const ctx=getCtx(e.sender); if(!ctx) return; ctx.viewExtraTop=extraTop||0; repositionView(ctx); });
-ipcMain.on('set-chrome-height', (e, { height }) => { const ctx=getCtx(e.sender); if(!ctx) return; ctx.chromeHeight=Math.max(60,Math.min(height,220)); repositionView(ctx); });
+ipcMain.on('set-chrome-height', (e, { height, left = 0, statusBarHeight = 22 }) => {
+  const ctx = getCtx(e.sender); if (!ctx) return;
+  if (![height, left, statusBarHeight].every(Number.isFinite)) return;
+  ctx.chromeHeight = Math.max(0, height);
+  ctx.verticalTabWidth = Math.max(0, left);
+  ctx.statusBarHeight = Math.max(0, statusBarHeight);
+  repositionView(ctx);
+});
 
 // Tab detach: create new window with the tab's URL
 ipcMain.on('detach-tab', (e, { url, x, y }) => {
@@ -2123,11 +2000,14 @@ ipcMain.on('find-in-page', (e,{tabId,text,forward,findNext}) => { const ctx=getC
 ipcMain.on('stop-finding', (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.stopFindInPage('clearSelection'); });
 
 // Zoom
-ipcMain.on('set-zoom', (e,{tabId,factor,zoom}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(!v) return;
-  if (!(factor > 0) && zoom > 0) factor = zoom / 100;   // default-zoom setting sends a percentage
-  if (!(factor > 0)) return;
-  factor = Math.max(0.25, Math.min(5, factor));
-  v.webContents.setZoomFactor(factor); ctx.mainWindow.webContents.send('zoom-changed',{tabId,zoom:Math.round(factor*100)}); });
+ipcMain.on('set-zoom', (e, { tabId, factor, zoom }) => {
+  const ctx = getCtx(e.sender); const v = ctx?.views.get(tabId); if (!v) return;
+  const requested = factor ?? (zoom / 100);
+  if (!Number.isFinite(requested) || requested <= 0) return;
+  const value = Math.max(0.3, Math.min(requested, 3));
+  v.webContents.setZoomFactor(value);
+  ctx.mainWindow.webContents.send('zoom-changed', { tabId, zoom: Math.round(value * 100) });
+});
 
 // Downloads
 ipcMain.on('open-devtools', (e, { tabId }) => {
@@ -2359,6 +2239,13 @@ pmUi('pm-breach-check', async () => {
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
+  legacyPreferences = await readLegacyPreferences();
+  try {
+    uiServer = await startUIServer(__dirname, Number(process.env.NOVA_UI_PORT ?? 47531));
+  } catch (error) {
+    dialog.showErrorBox('Nova could not start', 'The local interface port is unavailable. Close the application using port 47531 and try again.');
+    app.exit(1); return;
+  }
   // Lock the password vault when the computer locks or sleeps
   try {
     const { powerMonitor } = require('electron');
@@ -2395,6 +2282,7 @@ app.whenReady().then(async () => {
   }
 
   createWindow(false);
+  starting = false;
 });
 app.on('before-quit', () => { try { pmLock(); } catch {} });
 // GPU process reset (common on Windows after sleep / long minimize): pages can stay
@@ -2404,5 +2292,6 @@ app.on('child-process-gone', (_e, details) => {
   console.warn('[Nova] GPU process gone:', details.reason, '— repainting pages');
   setTimeout(() => windowContexts.forEach(ctx => refreshViews(ctx)), 500);
 });
-app.on('window-all-closed',() => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => uiServer?.close());
+app.on('window-all-closed', () => { if (!starting && process.platform !== 'darwin') app.quit(); });
 app.on('activate',          () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(false); });

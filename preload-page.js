@@ -1,39 +1,14 @@
 /**
- * preload-page.js — runs in every BrowserView (web page context)
- * Replaces window.alert / confirm / prompt with Nova's custom dialog UI.
- *
- * The page must block until the user answers (confirm() returning `true`
- * immediately made sites run "Delete this?" actions without asking), so we
- * use ipcRenderer.sendSync: the page's renderer waits while main.js shows the
- * dialog in the Nova UI and sets event.returnValue once the user responds.
+ * Web pages use Chromium's native alert, confirm and prompt implementations.
+ * These methods are synchronous: asynchronous replacements return before the
+ * user answers and can break forms, navigation and page state.
+ * Keep this preload isolated from the page's JavaScript world.
  */
-const { ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
-function _dialogSync(type, msg, defaultVal) {
-  try {
-    return ipcRenderer.sendSync('page-dialog-sync', {
-      type, msg: String(msg ?? ''), defaultVal: String(defaultVal ?? ''),
-    });
-  } catch (e) {
-    return type === 'confirm' ? false : null;
-  }
-}
-
-window.alert   = (msg)      => { _dialogSync('alert', msg, ''); };
-window.confirm = (msg)      => _dialogSync('confirm', msg, '') === true;
-window.prompt  = (msg, def) => {
-  const r = _dialogSync('prompt', msg, def ?? '');
-  return r === null || r === undefined ? null : String(r);
-};
-
-// Async versions for Nova-aware pages
-const _dialogAsync = (type, msg, def) =>
-  ipcRenderer.invoke('page-dialog-async', { type, msg: String(msg ?? ''), defaultVal: String(def ?? '') });
-window.__novaAlert   = (msg)      => _dialogAsync('alert',   msg, '');
-window.__novaConfirm = (msg)      => _dialogAsync('confirm', msg, '');
-window.__novaPrompt  = (msg, def) => _dialogAsync('prompt',  msg, def ?? '');
-// Nova's error page "Go Back" button (main ignores it unless this tab shows the error page)
-window.__novaErrorBack = () => ipcRenderer.send('error-page-back');
+// Nova's error page "Go Back" button. Pages are context-isolated, so the hook is
+// exposed through contextBridge (main ignores it unless this tab shows the error page).
+try { contextBridge.exposeInMainWorld('__novaErrorBack', () => ipcRenderer.send('error-page-back')); } catch {}
 
 // ════════════════════════════════════════════════════════════════════════════
 // PASSWORD MANAGER — offer to save on sign-in, autofill picker on login fields.

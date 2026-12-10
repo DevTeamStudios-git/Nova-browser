@@ -9,7 +9,8 @@
     "build": "electron-builder --win --x64",
     "build:all": "electron-builder --win --mac --linux",
     "build:portable": "electron-builder --win portable",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "electron-builder install-app-deps",
+    "test": "node --test tests/*.test.js"
   },
   "build": {
     "appId": "com.novateam.novabrowser",
@@ -21,16 +22,20 @@
     },
     "files": [
       "main.js",
+      "ai-request.js",
       "preload.js",
       "preload-page.js",
       "password-vault.js",
       "index.html",
-      "src/**/*",
+      "renderer.js",
       "nova-adblocker/**/*",
       "node_modules/**/*",
       "!node_modules/.cache",
       "!**/*.map",
-      "!**/*.md"
+      "!**/*.md",
+      "ui-server.js",
+      "i18n.js",
+      "storage-migration.html"
     ],
     "extraResources": [
       {
