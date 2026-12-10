@@ -95,6 +95,8 @@ const BM_FILE   = path.join(DATA_DIR, 'bookmarks.json');
 const EXT_FILE  = path.join(DATA_DIR, 'extensions.json');
 const EXT_DIR   = path.join(DATA_DIR, 'extensions');
 const DL_DIR    = app.getPath('downloads');
+// UI files live in src/ in the original layout, but at the project root in this one.
+const UI_DIR    = fs.existsSync(path.join(__dirname, 'src', 'index.html')) ? path.join(__dirname, 'src') : __dirname;
 [EXT_DIR].forEach(d => { try { fs.mkdirSync(d, { recursive: true }); } catch {} });
 
 const readJ  = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -251,6 +253,100 @@ const UA_SPOOF_SCRIPT = `
 })();
 `;
 
+// ── Session hooks ─────────────────────────────────────────────────────────────
+// Electron keeps ONE listener per webRequest event per session: registering a
+// second onBeforeRequest silently replaces the first (that is how enabling
+// HTTPS-Only used to switch off the tracker blocker). So every rule lives here,
+// installed exactly once per session.
+const _hookedSessions = new WeakSet();
+const STRIP_RESPONSE_HEADERS = new Set([
+  'x-frame-options', 'cross-origin-opener-policy', 'cross-origin-embedder-policy',
+]);
+const isLocalHost = h => h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.local');
+
+function installSessionHooks(ses) {
+  if (_hookedSessions.has(ses)) return;
+  _hookedSessions.add(ses);
+  try { ses.setUserAgent(CHROME_UA); } catch {}
+
+  ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, cb) => {
+    const url = details.url;
+    // Block the Nova dev secret URL at network level
+    if (url.toLowerCase().includes('nova-d.access')) return cb({ cancel: true });
+    // HTTPS-Only: upgrade plain HTTP (except local hosts)
+    if (_httpsOnly && url.startsWith('http://')) {
+      let host = '';
+      try { host = new URL(url).hostname; } catch {}
+      if (!isLocalHost(host)) return cb({ redirectURL: 'https://' + url.slice('http://'.length) });
+    }
+    if (isBlocked(url)) { blockedCount++; broadcast('blocked-count', blockedCount); return cb({ cancel: true }); }
+    // "Show images" off: block page images (never the Nova UI's own images)
+    if (_blockImages && details.resourceType === 'image' && !windowContexts.has(details.webContentsId))
+      return cb({ cancel: true });
+    cb({});
+  });
+
+  ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, cb) => {
+    const h = { ...details.requestHeaders };
+    // Strip Electron from the UA (keeps per-tab overrides such as device emulation)
+    h['User-Agent'] = h['User-Agent'] ? h['User-Agent'].replace(/\s*Electron\/[\d.]+/g, '') : CHROME_UA;
+    if (_gpcEnabled) h['Sec-GPC'] = '1'; else delete h['Sec-GPC'];
+    cb({ requestHeaders: h });
+  });
+
+  ses.webRequest.onHeadersReceived((details, cb) => {
+    const h = {};
+    for (const [k, v] of Object.entries(details.responseHeaders || {})) {
+      if (!STRIP_RESPONSE_HEADERS.has(k.toLowerCase())) h[k] = v;
+    }
+    cb({ responseHeaders: h });
+  });
+
+  // Dev-mode network log (onCompleted / onErrorOccurred only)
+  _hookNetworkMonitor(ses);
+
+  // Downloads — every session (private windows/tabs included) saves to the downloads folder
+  ses.on('will-download', (e, item) => {
+    const id = ++dlId, filename = item.getFilename(), savePath = uniqueDownloadPath(filename);
+    item.setSavePath(savePath);
+    const info = { id, filename: path.basename(savePath), url: item.getURL(), path: savePath, size: item.getTotalBytes(), received: 0, state: 'progressing' };
+    dlMap.set(id, info);
+    broadcast('download-started', info);
+    item.on('updated', () => {
+      info.received = item.getReceivedBytes();
+      info.size = item.getTotalBytes() || info.size;
+      const percent = info.size ? (info.received / info.size) * 100 : 0;
+      broadcast('download-progress', { id, received: info.received, size: info.size, filename: info.filename, percent });
+    });
+    item.on('done', (e, state) => {
+      info.state = state; info.received = item.getReceivedBytes();
+      broadcast('download-complete', { id, state, path: savePath, filename: info.filename });
+      broadcast(state === 'completed' ? 'download-done' : 'download-error', { id, state, path: savePath, filename: info.filename });
+    });
+  });
+}
+
+// Never overwrite an existing file: "file.pdf" → "file (1).pdf"
+function uniqueDownloadPath(filename) {
+  const safe = path.basename(filename || 'download') || 'download';
+  const ext = path.extname(safe), base = safe.slice(0, safe.length - ext.length);
+  let candidate = path.join(DL_DIR, safe);
+  for (let n = 1; fs.existsSync(candidate) && n < 1000; n++) candidate = path.join(DL_DIR, `${base} (${n})${ext}`);
+  return candidate;
+}
+
+// Private tabs opened inside a normal window share one in-memory session per window
+function getPrivateTabSession(ctx) {
+  if (!ctx.privateTabSession) {
+    ctx.privateTabSession = session.fromPartition(`private-tabs:${ctx.id}`, { cache: false });
+    installSessionHooks(ctx.privateTabSession);
+    const vpn = vpnState.get(ctx.id);
+    if (vpn?.active) ctx.privateTabSession.setProxy({ proxyRules: vpn.proxy, proxyBypassRules: 'localhost,127.0.0.1,::1' }).catch(() => {});
+  }
+  return ctx.privateTabSession;
+}
+const isPrivateTab = (ctx, tabId) => ctx.isPrivate || ctx.privateTabIds.has(tabId);
+
 // ── Window contexts ───────────────────────────────────────────────────────────
 const windowContexts = new Map();
 let ctxIdCounter = 0;
@@ -301,6 +397,8 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
     chromeHeight: 88, // dynamically updated by renderer via 'set-chrome-height'
     splitActive: false, splitSecondaryId: null, splitRatio: 0.5,
     detachedTabUrl: initialUrl,
+    privateTabIds: new Set(), // private tabs inside a normal window
+    privateTabSession: null,
   };
   windowContexts.set(wcId, ctx);
 
@@ -318,6 +416,12 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   });
   win.webContents.on('console-message', (_e, _l, m) => console.log(`[UI:${ctxId}]`, m));
   win.on('resize',     () => repositionView(ctx));
+  // Restoring from minimize: re-layout and force a repaint (twice — Windows
+  // reports the final size a moment after 'restore')
+  const refreshSoon = () => { refreshViews(ctx); setTimeout(() => refreshViews(ctx), 250); };
+  win.on('restore',    refreshSoon);
+  win.on('show',       refreshSoon);
+  win.on('focus',      () => refreshViews(ctx));
   win.on('enter-full-screen', () => {
     // BrowserView fills entire window in fullscreen
     if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('fullscreen-change', { active: true });
@@ -331,59 +435,24 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   win.on('unmaximize', () => win.webContents.send('win-state', { maximized: false }));
   win.on('closed',     () => { windowContexts.delete(wcId); });
 
-  // Strip Electron UA + set Chrome UA for all requests in this session
-  privSes.setUserAgent(CHROME_UA);
-  privSes.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, cb) => {
-    const h = { ...details.requestHeaders };
-    h['User-Agent'] = CHROME_UA; // force Chrome UA — fixes OAuth "insecure browser" error
-    h['Sec-GPC'] = '1';          // Global Privacy Control
-    cb({ requestHeaders: h });
-  });
-  if (isPrivate) {
-    // Grant all permissions in private mode — needed for OAuth flows (Google, Microsoft)
-    privSes.setPermissionRequestHandler((wc, permission, callback) => callback(true));
-    privSes.setPermissionCheckHandler(() => true);
-    if (privSes.setDevicePermissionHandler) privSes.setDevicePermissionHandler(() => true);
+  // UA, tracker blocking, HTTPS-only, GPC and header stripping for this session
+  installSessionHooks(privSes);
 
-    privSes.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, cb) => {
-      if (details.url.toLowerCase().includes('nova-d.access')) return cb({ cancel: true });
-      if (isBlocked(details.url)) { blockedCount++; broadcast('blocked-count', blockedCount); return cb({ cancel: true }); }
-      cb({});
-    });
-    privSes.webRequest.onHeadersReceived((details, cb) => {
-      const h = { ...details.responseHeaders };
-      delete h['x-frame-options']; delete h['X-Frame-Options'];
-      // Strip COOP/COEP — OAuth redirects need these removed
-      delete h['cross-origin-opener-policy'];  delete h['Cross-Origin-Opener-Policy'];
-      delete h['cross-origin-embedder-policy']; delete h['Cross-Origin-Embedder-Policy'];
-      cb({ responseHeaders: h });
-    });
-  }
-
-  // Strip headers that break embeds and YouTube player from ALL sessions
-  const _stripHeaders = (details, cb) => {
-    const h = { ...details.responseHeaders };
-    // These block iframes and cross-origin media loading
-    delete h['x-frame-options'];
-    delete h['X-Frame-Options'];
-    // Strip COOP/COEP that break YouTube's SharedArrayBuffer video pipeline
-    delete h['cross-origin-opener-policy'];
-    delete h['Cross-Origin-Opener-Policy'];
-    delete h['cross-origin-embedder-policy'];
-    delete h['Cross-Origin-Embedder-Policy'];
-    cb({ responseHeaders: h });
-  };
-  session.defaultSession.webRequest.onHeadersReceived(_stripHeaders);
-
-  const htmlURL = pathToFileURL(path.join(__dirname, 'src', 'index.html')).href;
+  const htmlURL = pathToFileURL(path.join(UI_DIR, 'index.html')).href;
   win.loadURL(htmlURL).catch(err => console.error('[Nova] Load error:', err));
 
   // ── Close confirmation ─────────────────────────────────────────────────────
   win.on('close', async (e) => {
-    if (_cleanExit) return; // already confirmed or alt+f4 path
+    // _cleanExit = whole app is quitting; ctx._closeConfirmed = this window only
+    if (_cleanExit || ctx._closeConfirmed) return;
     e.preventDefault();
-    const ctx = windowContexts.find(c => c.mainWindow === win);
-    if (ctx) saveSession(ctx);
+    saveSession(ctx);
+    const confirmClose = () => {
+      ctx._closeConfirmed = true;
+      // Only mark the session clean when the last window closes
+      if (windowContexts.size <= 1) markCleanExit();
+      if (!win.isDestroyed()) win.close();
+    };
     try {
       const { response } = await dialog.showMessageBox(win, {
         type: 'question', buttons: ['Close Nova', 'Cancel'],
@@ -392,8 +461,8 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
         message: 'Close Nova Browser?',
         detail: 'Your open tabs will be saved and restored next time.',
       });
-      if (response === 0) { markCleanExit(); _cleanExit = true; win.close(); }
-    } catch(e) { markCleanExit(); _cleanExit = true; win.close(); }
+      if (response === 0) confirmClose();
+    } catch(err) { confirmClose(); }
   });
   return ctx;
 }
@@ -425,16 +494,47 @@ function getContentBounds(ctx, side='full') {
   const SW = ctx.sidebarWidth || 0;  // sidebar takes right edge
   return { x: 0, y: TOP, width: Math.max(200, w - SW - (ctx.verticalTabWidth||0)), height: H };
 }
+// Tell the UI where the page sits, so its overlay manager knows when a menu or
+// panel would be covered by the (native, always-on-top) page layer.
+function sendViewBounds(ctx) {
+  if (ctx.mainWindow.isDestroyed()) return;
+  const rects = [];
+  const a = ctx.activeViewId && ctx.views.get(ctx.activeViewId);
+  if (a && !a._awaitingPaint) rects.push(getContentBounds(ctx, ctx.splitActive ? 'left' : 'full'));
+  const s = ctx.splitActive && ctx.splitSecondaryId && ctx.views.get(ctx.splitSecondaryId);
+  if (s && !s._awaitingPaint) rects.push(getContentBounds(ctx, 'right'));
+  ctx.mainWindow.webContents.send('view-bounds', rects);
+}
+// Hidden pages (under a menu, or not painted yet) are parked just right of the
+// window at their REAL size. Shrinking them (the old 100px strip below the window)
+// made every page re-layout — videos resized, scroll jumped — each time a menu opened.
+function parkedBounds(ctx, side) {
+  const b = getContentBounds(ctx, side);
+  const [w] = ctx.mainWindow.getContentSize();
+  return { ...b, x: w + 100 + b.x };
+}
+function placeView(ctx, v, side) {
+  if (!v || v.webContents.isDestroyed()) return;
+  v.setBounds((ctx._overlayOpen || v._awaitingPaint) ? parkedBounds(ctx, side) : getContentBounds(ctx, side));
+}
 function repositionView(ctx) {
-  // Never move BrowserView back into view while an overlay/dialog is showing
-  if (ctx._overlayOpen) return;
-  if (!ctx.activeViewId) return;
-  const v = ctx.views.get(ctx.activeViewId);
-  if (v) v.setBounds(getContentBounds(ctx, ctx.splitActive ? 'left' : 'full'));
-  if (ctx.splitActive && ctx.splitSecondaryId) {
-    const sv = ctx.views.get(ctx.splitSecondaryId);
-    if (sv) sv.setBounds(getContentBounds(ctx, 'right'));
-  }
+  if (ctx.mainWindow.isDestroyed()) return;
+  // Minimized windows report a tiny/zero size — laying out now would collapse the page
+  if (ctx.mainWindow.isMinimized()) return;
+  if (!ctx.activeViewId) { sendViewBounds(ctx); return; }
+  placeView(ctx, ctx.views.get(ctx.activeViewId), ctx.splitActive ? 'left' : 'full');
+  if (ctx.splitActive && ctx.splitSecondaryId) placeView(ctx, ctx.views.get(ctx.splitSecondaryId), 'right');
+  sendViewBounds(ctx);
+}
+// After minimize/restore (or a GPU reset) Windows can leave the page layer blank
+// until something forces a repaint: re-apply bounds and invalidate the pages.
+function refreshViews(ctx) {
+  if (ctx.mainWindow.isDestroyed() || ctx.mainWindow.isMinimized()) return;
+  repositionView(ctx);
+  [ctx.activeViewId, ctx.splitActive ? ctx.splitSecondaryId : null].forEach(id => {
+    const v = id && ctx.views.get(id);
+    if (v && !v.webContents.isDestroyed()) { try { v.webContents.invalidate(); } catch {} }
+  });
 }
 function sendNavState(ctx, tabId, view) {
   if (ctx.mainWindow.isDestroyed()) return;
@@ -443,7 +543,7 @@ function sendNavState(ctx, tabId, view) {
     canGoBack:    view.webContents.canGoBack(),
     canGoForward: view.webContents.canGoForward(),
     isLoading:    view.webContents.isLoading(),
-    url:          view.webContents.getURL(),
+    url:          view._errorUrl || view.webContents.getURL(),
     zoom:         Math.round(view.webContents.getZoomFactor() * 100),
     isMuted:      view.webContents.isAudioMuted(),
   });
@@ -451,25 +551,74 @@ function sendNavState(ctx, tabId, view) {
 
 // ── Create BrowserView ────────────────────────────────────────────────────────
 function createView(ctx, tabId, url) {
-  const ses = ctx.isPrivate ? ctx.session : session.defaultSession;
+  // Replacing a view for the same tab (e.g. after visiting the new tab page): destroy the old one
+  if (ctx.views.has(tabId)) destroyView(ctx, tabId);
+  const tabIsPrivate = isPrivateTab(ctx, tabId);
+  const ses = ctx.isPrivate ? ctx.session
+            : tabIsPrivate ? getPrivateTabSession(ctx)
+            : session.defaultSession;
   const view = new BrowserView({
     webPreferences: {
       preload: path.join(__dirname, 'preload-page.js'),
       contextIsolation: false,
       nodeIntegration: false,
       webSecurity: false,     // YouTube CDN (googlevideo.com) needs cross-origin media
-      sandbox: false,
+      // MUST stay true: contextIsolation:false + sandbox:false made YouTube's player
+      // fail to load any video opened inside the site (and Shorts) until a refresh.
+      // preload-page.js only uses ipcRenderer, which works in a sandboxed preload.
+      sandbox: true,
       session: ses,
       allowRunningInsecureContent: true,   // mixed-content media (some video CDNs)
       experimentalFeatures: true,          // enables newer media APIs
       enableBlinkFeatures: 'PictureInPicture,MediaSession', // PiP + media controls
+      javascript: _jsEnabled,
     },
   });
   view.webContents.setUserAgent(CHROME_UA);
-  // YouTube checks session-level UA too
-  try { ses.setUserAgent(CHROME_UA, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'); } catch(e) {}
-  view.setBounds(getContentBounds(ctx));
-  view.setAutoResize({ width: true, height: true });
+  // YouTube checks session-level UA too (2nd arg is Accept-Language, not a UA)
+  try { ses.setUserAgent(CHROME_UA); } catch(e) {}
+  // Chrome-style "paint holding": the new page stays parked (the user keeps seeing
+  // what was there — e.g. the New Tab page) until it has content, instead of an
+  // empty placeholder while it loads.
+  view._awaitingPaint = true;
+  view.setBounds(parkedBounds(ctx, 'full'));
+  const reveal = () => {
+    if (!view._awaitingPaint || view.webContents.isDestroyed()) return;
+    // Navigation that produced no page (e.g. a link that only starts a download)
+    if (!view.webContents.getURL()) {
+      clearTimeout(view._revealTimer);
+      if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('keyboard-shortcut', { action: 'go-newtab', tabId });
+      return;
+    }
+    view._awaitingPaint = false;
+    clearTimeout(view._revealTimer);
+    if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) repositionView(ctx);
+    if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('tab-revealed', { tabId });
+  };
+  view._revealTimer = setTimeout(reveal, 15000);                          // never hold forever
+  view.webContents.on('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
+  view.webContents.on('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
+    clearTimeout(view._revealTimer); view._revealTimer = setTimeout(reveal, 700);
+  });
+  view.webContents.on('did-stop-loading', reveal);
+  // No setAutoResize: bounds are always set explicitly (repositionView). Auto-resize
+  // scaled the page down to nothing when the window was minimized.
+
+  // Renderer killed (crash, out of memory, Windows reclaiming memory while minimized):
+  // without this the tab stayed a blank placeholder until the user reloaded by hand.
+  view.webContents.on('render-process-gone', (_e, details) => {
+    if (details.reason === 'clean-exit') return;
+    console.warn(`[Nova] Tab ${tabId} renderer gone: ${details.reason} (${details.exitCode})`);
+    const now = Date.now();
+    view._crashTimes = (view._crashTimes || []).filter(t => now - t < 60000);
+    view._crashTimes.push(now);
+    if (view._crashTimes.length > 3) return; // crash loop — leave it for the user to reload
+    if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) {
+      setTimeout(() => { if (!view.webContents.isDestroyed()) view.webContents.reload(); }, 300);
+    } else {
+      view._needsReload = true; // reload when the user switches back to it
+    }
+  });
 
   const send = (ch, d) => { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send(ch, d); };
 
@@ -494,36 +643,49 @@ function createView(ctx, tabId, url) {
   });
 
   view.webContents.on('did-navigate', (e, u) => {
+    // Our own error page is a data: URL — keep showing the URL that failed, and keep it out of history
+    if (u && u.startsWith('data:') && view._errorUrl) {
+      send('tab-navigated', { tabId, url: view._errorUrl, title: 'Page unavailable' });
+      sendNavState(ctx, tabId, view);
+      return;
+    }
+    view._errorUrl = null;
     const title = view.webContents.getTitle();
     send('tab-navigated', { tabId, url: u, title });
     sendNavState(ctx, tabId, view);
-    if (!ctx.isPrivate && u && !u.startsWith('about:') && !u.startsWith('chrome:') && !u.startsWith('devtools:'))
-      pushHistory(u, title, null, ctx.isPrivate);
+    if (!tabIsPrivate && u && !/^(about|chrome|devtools|data|blob):/i.test(u))
+      pushHistory(u, title, null, tabIsPrivate);
   });
   view.webContents.on('did-navigate-in-page', (e, u) => {
     send('tab-navigated', { tabId, url: u, title: view.webContents.getTitle() });
     sendNavState(ctx, tabId, view);
   });
   view.webContents.on('page-title-updated', (e, t) => {
+    if (view._errorUrl) return;
     send('tab-title-updated', { tabId, title: t });
-    if (!ctx.isPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.title = t; writeJ(HIST_FILE, history); } }
+    if (!tabIsPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.title = t; writeJ(HIST_FILE, history); } }
   });
   view.webContents.on('page-favicon-updated', (e, favs) => {
     if (!favs[0]) return;
     send('tab-favicon-updated', { tabId, favicon: favs[0] });
-    if (!ctx.isPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.favicon = favs[0]; writeJ(HIST_FILE, history); } }
+    if (!tabIsPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.favicon = favs[0]; writeJ(HIST_FILE, history); } }
   });
   view.webContents.on('did-start-loading',   ()    => send('tab-loading', { tabId, loading: true  }));
   view.webContents.on('did-stop-loading',    ()    => { send('tab-loading', { tabId, loading: false }); sendNavState(ctx, tabId, view); });
-  view.webContents.on('did-fail-load', (e, code, desc, failUrl) => {
+  view.webContents.on('did-fail-load', (e, code, desc, failUrl, isMainFrame) => {
+    // A failed iframe/ad must not replace the whole page with the error page
+    if (!isMainFrame) return;
     // -3 = ERR_ABORTED (user nav/redirect), 0 = no error — ignore both
     if (code === -3 || code === 0) return;
     // Don't inject on internal protocols
     if (!failUrl || !/^https?:\/\//i.test(failUrl)) return;
     const errorPage = generateErrorPage(code, desc, failUrl);
+    view._errorUrl = failUrl;
     view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorPage)).catch(() => {});
     send('tab-navigated', { tabId, url: failUrl, title: 'Page unavailable' });
     send('tab-loading', { tabId, loading: false });
+    // Dead VPN proxy: switch proxy (or go direct) and retry this tab automatically
+    if (PROXY_ERROR_CODES.has(code) && vpnState.get(ctx.id)?.active) vpnFailover(ctx, tabId);
   });
   view.webContents.on('found-in-page', (e, r) => {
     send('find-result', { tabId, active: r.activeMatchOrdinal, total: r.matches });
@@ -590,7 +752,8 @@ function createView(ctx, tabId, url) {
     if (ctrl && key === 'm')                  ks('mute-tab');
     if (ctrl && key === 'p')                  ks('pin-tab');
     if (ctrl && key === 'u')                  ks('reader-mode');
-    if (key === 'Escape')                     ks('escape');
+    // Escape must still reach the page (close modals, exit video fullscreen) — notify only
+    if (key === 'Escape')                     send('keyboard-shortcut', { action: 'escape', tabId });
     if (key === 'F12')                        view.webContents.toggleDevTools();
     if (key === 'F5' || (ctrl && key === 'r')) { e.preventDefault(); view.webContents.reload(); }
     if (ctrl && input.shift && key === 'R')   { e.preventDefault(); view.webContents.reloadIgnoringCache(); }
@@ -626,23 +789,24 @@ function createView(ctx, tabId, url) {
     // All blocking happens at the webRequest level via isBlocked()
   });
 
-  // ── Dialog intercept from page (alert/confirm/prompt) ───────────────────
-  // Electron fires 'dialog' event for window.alert/confirm/prompt from pages
-  view.webContents.on('dialog', (event, dialogType, message, defaultValue, callback) => {
-    // Forward to renderer to show our custom dialog UI
-    send('dialog', { type: dialogType, msg: message, defaultVal: defaultValue || '', origin: view.webContents.getTitle() || '' });
-    // We respond via IPC when user answers — handled below
-    // Store callback for when renderer sends dialog-response
-    ctx._pendingDialog = callback;
-    event.preventDefault(); // prevent default Electron dialog
-  });
+  // alert/confirm/prompt are handled by preload-page.js → 'page-dialog-sync'
 
   // ── beforeunload / will-prevent-unload ───────────────────────────────────
+  // The decision must be made synchronously: calling event.preventDefault()
+  // ALLOWS the unload; doing nothing keeps the user on the page.
   view.webContents.on('will-prevent-unload', (event) => {
-    send('dialog', { type: 'confirm', msg: 'Leave site? Changes you made may not be saved.', defaultVal: '', origin: view.webContents.getTitle() || 'This page' });
-    // We'll allow unload by default unless user cancels
-    ctx._preventingUnload = true;
-    ctx._preventingUnloadTabId = tabId;
+    if (ctx.mainWindow.isDestroyed()) { event.preventDefault(); return; }
+    let host = '';
+    try { host = new URL(view.webContents.getURL()).hostname; } catch {}
+    const choice = dialog.showMessageBoxSync(ctx.mainWindow, {
+      type: 'question',
+      buttons: ['Leave', 'Stay'],
+      defaultId: 0, cancelId: 1,
+      title: 'Leave site?',
+      message: 'Leave site?',
+      detail: `${host || 'This page'} says changes you made may not be saved.`,
+    });
+    if (choice === 0) event.preventDefault();
   });
 
   // ── New window / popup handler ────────────────────────────────────────────
@@ -664,7 +828,7 @@ function createView(ctx, tabId, url) {
   // setPermissionRequestHandler: called when site requests a permission
   // setPermissionCheckHandler:   called when site checks if permission is granted
   // Both are needed for YouTube autoplay, WebAuthn/passkeys, etc.
-  const permSes = ctx.isPrivate ? ctx.session : session.defaultSession;
+  const permSes = ses;
 
   // Grant ALL permissions — Nova is a full browser, sites manage their own UI
   permSes.setPermissionRequestHandler((wc, permission, callback) => callback(true));
@@ -727,12 +891,16 @@ function createView(ctx, tabId, url) {
 // ── Show / destroy ────────────────────────────────────────────────────────────
 function showView(ctx, id) {
   ctx.views.forEach(v => ctx.mainWindow.removeBrowserView(v));
+  // While a menu/panel/dialog is open, or before the page has painted, it stays
+  // parked off-window (placeView) — switching tabs used to drop the page on top of an open panel
   if (id && ctx.views.has(id)) {
     ctx.mainWindow.addBrowserView(ctx.views.get(id));
     ctx.activeViewId = id;
     const v = ctx.views.get(id);
-    v.setBounds(getContentBounds(ctx, ctx.splitActive ? 'left' : 'full'));
+    placeView(ctx, v, ctx.splitActive ? 'left' : 'full');
     sendNavState(ctx, id, v);
+    // A page whose renderer died while in the background is reloaded when shown
+    if (v._needsReload) { v._needsReload = false; v.webContents.reload(); }
   } else {
     ctx.activeViewId = null;
   }
@@ -740,12 +908,17 @@ function showView(ctx, id) {
   if (ctx.splitActive && ctx.splitSecondaryId && ctx.views.has(ctx.splitSecondaryId)) {
     const sv = ctx.views.get(ctx.splitSecondaryId);
     ctx.mainWindow.addBrowserView(sv);
-    sv.setBounds(getContentBounds(ctx, 'right'));
+    placeView(ctx, sv, 'right');
   }
+  sendViewBounds(ctx);
 }
 function destroyView(ctx, id) {
   const v = ctx.views.get(id);
-  if (v) { ctx.mainWindow.removeBrowserView(v); v.webContents.destroy(); ctx.views.delete(id); }
+  if (!v) return;
+  ctx.views.delete(id);
+  if (ctx.activeViewId === id) ctx.activeViewId = null;
+  try { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.removeBrowserView(v); } catch {}
+  try { if (!v.webContents.isDestroyed()) v.webContents.destroy(); } catch {}
 }
 
 // ── Screenshot ────────────────────────────────────────────────────────────────
@@ -817,6 +990,7 @@ ipcMain.on('picture-in-picture', async (e, { tabId }) => {
 });
 
 // ── Error page ───────────────────────────────────────────────────────────────
+const escHtml = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 function generateErrorPage(code, desc, url) {
   let host = url; try { host = new URL(url).hostname; } catch {}
   const msgs = {
@@ -835,6 +1009,10 @@ function generateErrorPage(code, desc, url) {
     '-137': ['Network access denied', 'ERR_NETWORK_ACCESS_DENIED'],
     '-200': ['Certificate error', 'ERR_CERT_COMMON_NAME_INVALID'],
     '-501': ['Insecure connection blocked', 'ERR_INSECURE_RESPONSE'],
+    '-111': ['The VPN / proxy tunnel could not be opened', 'ERR_TUNNEL_CONNECTION_FAILED'],
+    '-120': ['The VPN / proxy server is not responding', 'ERR_SOCKS_CONNECTION_FAILED'],
+    '-121': ['The VPN / proxy server could not reach this site', 'ERR_SOCKS_CONNECTION_HOST_UNREACHABLE'],
+    '-130': ['The VPN / proxy server is not responding', 'ERR_PROXY_CONNECTION_FAILED'],
   };
   const [friendly, errName] = msgs[String(code)] || ['This page could not be loaded', desc || 'ERR_FAILED'];
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Page unavailable</title>
@@ -853,12 +1031,12 @@ button{padding:9px 20px;border-radius:9px;border:1px solid rgba(255,255,255,.12)
 </style></head><body><div class="card">
 <div class="orb"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="13"/><line x1="16" y1="9" x2="16" y2="17"/><circle cx="16" cy="22" r="1.2" fill="#ef4444" stroke="none"/></svg></div>
 <h1>Page unavailable</h1>
-<div class="sub">${friendly}</div>
-<div class="host">${host}</div>
-<div class="err">Error code: ${errName} (${code})</div>
+<div class="sub">${escHtml(friendly)}</div>
+<div class="host">${escHtml(host)}</div>
+<div class="err">Error code: ${escHtml(errName)} (${escHtml(code)})</div>
 <div class="btns">
-  <button class="primary" onclick="history.back()">← Go Back</button>
-  <button class="secondary" onclick="location.href='${url.replace(/'/g,"\'")}'"  >↻ Try Again</button>
+  <button class="primary" onclick="window.__novaErrorBack ? window.__novaErrorBack() : history.back()">← Go Back</button>
+  <button class="secondary" onclick="location.href=${escHtml(JSON.stringify(url))}">↻ Try Again</button>
 </div></div></body></html>`;
 }
 
@@ -867,30 +1045,69 @@ button{padding:9px 20px;border-radius:9px;border:1px solid rgba(255,255,255,.12)
 // ══════════════════════════════════════════════════════════════════════════════
 
 // Tabs
-ipcMain.on('tab-created',   (e, { tabId, url }) => {
+const isNewTabURL = url => !url || url === 'nova://newtab' || url === 'about:newtab';
+// Renderer tells us whether a tab is private; remember it before any view is created
+const notePrivate = (ctx, tabId, isPrivate) => { if (isPrivate) ctx.privateTabIds.add(tabId); };
+
+ipcMain.on('tab-created',   (e, { tabId, url, isPrivate }) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
-  if (url && url !== 'nova://newtab' && isSafeURL(url)) createView(ctx, tabId, url);
+  notePrivate(ctx, tabId, isPrivate);
+  if (!isNewTabURL(url) && isSafeURL(url)) createView(ctx, tabId, url);
 });
-ipcMain.on('tab-closed',    (e, { tabId }) => { const ctx=getCtx(e.sender); if(ctx) destroyView(ctx,tabId); });
-ipcMain.on('tab-selected',  (e, { tabId, url }) => {
+ipcMain.on('tab-closed',    (e, { tabId }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
-  if(!url||url==='nova://newtab'||url==='about:newtab') showView(ctx,null);
+  destroyView(ctx,tabId); ctx.privateTabIds.delete(tabId);
+});
+ipcMain.on('tab-selected',  (e, { tabId, url, isPrivate }) => {
+  const ctx=getCtx(e.sender); if(!ctx) return;
+  notePrivate(ctx, tabId, isPrivate);
+  if(isNewTabURL(url)) showView(ctx,null);
   else { if(!ctx.views.has(tabId)) createView(ctx,tabId,url); showView(ctx,tabId); }
 });
-ipcMain.on('navigate', (e, { tabId, url }) => {
+ipcMain.on('navigate', (e, { tabId, url, isPrivate }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
+  notePrivate(ctx, tabId, isPrivate);
+  // Back to the new tab page: drop the page's view so it can't cover the NTP
+  if (isNewTabURL(url)) { destroyView(ctx, tabId); showView(ctx, null); return; }
   const v=ctx.views.get(tabId);
   if(!v) { createView(ctx,tabId,url); showView(ctx,tabId); }
   else {
-    if(url==='about:blank'||url.startsWith('about:')||isSafeURL(url))
-      v.webContents.loadURL(url).catch(()=>{});
+    if(isSafeURL(url)) { v._errorUrl = null; v.webContents.loadURL(url).catch(()=>{}); }
     showView(ctx,tabId);
   }
 });
-ipcMain.on('go-back',      (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v?.webContents.canGoBack())    v.webContents.goBack();    });
+// Going back from the error page must skip both the error page and the failed
+// URL's own history entry (going back once just showed the same error again).
+// With no earlier page, the tab returns to the New Tab page.
+function goBackFromView(ctx, tabId, v) {
+  const wc = v.webContents;
+  if (!v._errorUrl) { if (wc.canGoBack()) wc.goBack(); return; }
+  const nh = wc.navigationHistory;
+  const failed = v._errorUrl.replace(/\/$/, '');
+  let i = nh.getActiveIndex() - 1;
+  while (i >= 0) {
+    const u = (nh.getEntryAtIndex(i)?.url || '');
+    if (u.startsWith('data:') || u.startsWith('chrome-error:') || u.replace(/\/$/, '') === failed) i--; else break;
+  }
+  if (i >= 0) { v._errorUrl = null; wc.goToIndex(i); }
+  else if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('keyboard-shortcut', { action: 'go-newtab', tabId });
+}
+ipcMain.on('go-back',      (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) goBackFromView(ctx, tabId, v); });
+// "Go Back" button on Nova's error page (sent by preload-page.js)
+ipcMain.on('error-page-back', e => {
+  windowContexts.forEach(ctx => ctx.views.forEach((v, tabId) => {
+    if (v.webContents === e.sender && v._errorUrl) goBackFromView(ctx, tabId, v);
+  }));
+});
 ipcMain.on('go-forward',   (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v?.webContents.canGoForward()) v.webContents.goForward(); });
-ipcMain.on('reload',       (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.reload(); });
-ipcMain.on('reload-hard',  (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.reloadIgnoringCache(); });
+// Reloading the error page should retry the URL that failed, not the data: page
+const reloadView = (v, hard) => {
+  if (v._errorUrl) { const u = v._errorUrl; v._errorUrl = null; v.webContents.loadURL(u).catch(()=>{}); }
+  else if (hard) v.webContents.reloadIgnoringCache();
+  else v.webContents.reload();
+};
+ipcMain.on('reload',       (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) reloadView(v, false); });
+ipcMain.on('reload-hard',  (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) reloadView(v, true); });
 ipcMain.on('stop-loading', (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.stop(); });
 
 // Window
@@ -908,7 +1125,7 @@ ipcMain.on('split-open', (e, { primaryTabId, secondaryTabId }) => {
   repositionView(ctx);
   // Show secondary view
   const sv = ctx.views.get(secondaryTabId);
-  if (sv) { ctx.mainWindow.addBrowserView(sv); sv.setBounds(getContentBounds(ctx,'right')); }
+  if (sv) { ctx.mainWindow.addBrowserView(sv); placeView(ctx, sv, 'right'); }
 });
 ipcMain.on('split-close', (e) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
@@ -963,61 +1180,144 @@ ipcMain.on('toggle-fullscreen', (e) => {
 // ══════════════════════════════════════════════════════════════════════════════
 
 // Track VPN state per window context
-const vpnState = new Map(); // ctxId → { active, proxy, country }
+const vpnState = new Map(); // ctxId → { active, proxy, country, fallbacks, failing }
 
-ipcMain.handle('vpn-connect', async (e, { proxy, country }) => {
+// Chromium net errors that mean "the proxy itself is broken", not the website
+const PROXY_ERROR_CODES = new Set([
+  -130, // ERR_PROXY_CONNECTION_FAILED
+  -120, // ERR_SOCKS_CONNECTION_FAILED
+  -121, // ERR_SOCKS_CONNECTION_HOST_UNREACHABLE
+  -111, // ERR_TUNNEL_CONNECTION_FAILED
+  -115, // ERR_PROXY_AUTH_REQUESTED
+  -127, // ERR_PROXY_AUTH_UNSUPPORTED
+  -131, // ERR_MANDATORY_PROXY_CONFIGURATION_FAILED
+]);
+const isValidProxy = p => typeof p === 'string' && /^socks5?:\/\/[^\s;]+$/i.test(p);
+const vpnSessions = ctx => [ctx.isPrivate ? ctx.session : session.defaultSession, ctx.privateTabSession].filter(Boolean);
+
+async function applyProxy(ctx, proxy) {
+  // Chromium wants "socks5://host:port" as-is ("socks5=host:port" would proxy nothing)
+  const cfg = proxy ? { proxyRules: proxy, proxyBypassRules: 'localhost,127.0.0.1,::1' } : { proxyRules: 'direct://' };
+  for (const ses of vpnSessions(ctx)) {
+    await ses.setProxy(cfg);
+    try { await ses.closeAllConnections(); } catch {} // drop sockets still bound to the old route
+  }
+}
+
+// A proxy only counts as working if it can fetch two unrelated sites
+function probeProxy(ses, timeoutMs = 8000) {
+  const one = url => new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      const req = net.request({ url, session: ses });
+      req.on('response', res => { finish(res.statusCode >= 200 && res.statusCode < 400); res.on('data', () => {}); });
+      req.on('error', () => finish(false));
+      req.end();
+    } catch { finish(false); }
+  });
+  return Promise.all([one('https://api.ipify.org?format=json'), one('https://www.gstatic.com/generate_204')])
+    .then(r => r.every(Boolean));
+}
+
+function vpnNotify(ctx, data) {
+  if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('vpn-state-changed', data);
+}
+
+// Called when pages fail because the proxy died: try the remaining proxies for
+// this country, otherwise go back to a direct connection so browsing works again.
+async function vpnFailover(ctx, failedTabId) {
+  const st = vpnState.get(ctx.id);
+  if (!st?.active) return;
+  if (failedTabId != null) (ctx._vpnFailedTabs ||= new Set()).add(failedTabId);
+  if (st.failing) return; // already switching
+  st.failing = true;
+  const deadProxy = st.proxy;
+  console.warn(`[Nova VPN] Proxy ${deadProxy} stopped working — failing over`);
+  let switched = false;
+  try {
+    while (st.fallbacks.length) {
+      const next = st.fallbacks.shift();
+      if (!isValidProxy(next)) continue;
+      await applyProxy(ctx, next);
+      if (await probeProxy(vpnSessions(ctx)[0])) { st.proxy = next; switched = true; break; }
+    }
+    if (switched) {
+      console.log(`[Nova VPN] Switched to ${st.proxy} (${st.country})`);
+      vpnNotify(ctx, { active: true, country: st.country, switched: true });
+    } else {
+      await applyProxy(ctx, null);
+      vpnState.delete(ctx.id);
+      console.warn('[Nova VPN] No working proxy left — direct connection restored');
+      vpnNotify(ctx, { active: false, country: st.country,
+        error: 'The VPN server stopped responding, so Nova switched back to your normal connection.' });
+    }
+  } catch (err) {
+    try { await applyProxy(ctx, null); } catch {}
+    vpnState.delete(ctx.id);
+    vpnNotify(ctx, { active: false, country: st.country, error: 'VPN error: ' + err.message });
+  } finally {
+    st.failing = false;
+    // Retry the tabs that failed on the dead proxy
+    const failed = ctx._vpnFailedTabs || new Set(); ctx._vpnFailedTabs = new Set();
+    failed.forEach(id => { const v = ctx.views.get(id); if (v && !v.webContents.isDestroyed()) reloadView(v, false); });
+  }
+}
+
+// Any request (not just the page itself) failing because of the proxy → fail over.
+// Bursts of timeouts/resets → check the proxy first, fail over only if it is dead.
+const PROXY_ERROR_RE = /ERR_(PROXY_CONNECTION_FAILED|SOCKS_CONNECTION_FAILED|SOCKS_CONNECTION_HOST_UNREACHABLE|TUNNEL_CONNECTION_FAILED|PROXY_AUTH|MANDATORY_PROXY)/;
+const FLAKY_ERROR_RE = /ERR_(TIMED_OUT|CONNECTION_TIMED_OUT|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|SOCKET_NOT_CONNECTED)/;
+function tabIdForWebContents(ctx, wcId) {
+  for (const [tabId, v] of ctx.views) if (!v.webContents.isDestroyed() && v.webContents.id === wcId) return tabId;
+  return null;
+}
+async function vpnCheckOrFailover(ctx, st) {
+  if (st.checking || st.failing) return;
+  st.checking = true;
+  const ok = await probeProxy(vpnSessions(ctx)[0], 6000).catch(() => false);
+  st.checking = false;
+  if (!ok && vpnState.get(ctx.id) === st) vpnFailover(ctx);
+}
+function vpnNoteError(ses, details) {
+  if (!vpnState.size || !details?.error) return;  windowContexts.forEach(ctx => {
+    const st = vpnState.get(ctx.id);
+    if (!st?.active || st.failing || !vpnSessions(ctx).includes(ses)) return;
+    const tabId = details.webContentsId != null ? tabIdForWebContents(ctx, details.webContentsId) : null;
+    if (PROXY_ERROR_RE.test(details.error)) { vpnFailover(ctx, tabId); return; }
+    if (FLAKY_ERROR_RE.test(details.error)) {
+      const now = Date.now();
+      st.errs = (st.errs || []).filter(t => now - t < 10000); st.errs.push(now);
+      if (tabId != null) (ctx._vpnFailedTabs ||= new Set()).add(tabId);
+      if (st.errs.length >= 4) { st.errs = []; vpnCheckOrFailover(ctx, st); }
+    }
+  });
+}
+// While connected, health-check the proxy every 30s so a silently dead proxy is
+// replaced before the user notices
+setInterval(() => {
+  windowContexts.forEach(ctx => { const st = vpnState.get(ctx.id); if (st?.active) vpnCheckOrFailover(ctx, st); });
+}, 30000);
+
+ipcMain.handle('vpn-connect', async (e, { proxy, country, fallbacks }) => {
   const ctx = getCtx(e.sender);
   if (!ctx) return { ok: false, error: 'No context' };
-
-  // proxy format: "socks5://host:port"
-  // We test the proxy by attempting to set it and making a probe request
-  const proxyConfig = {
-    proxyRules: proxy.replace('socks5://', 'socks5='),
-    proxyBypassRules: 'localhost,127.0.0.1,::1',
-  };
-
+  if (!isValidProxy(proxy)) return { ok: false, error: 'Invalid proxy' };
   try {
-    // Apply to the session used by this window's BrowserViews
-    const ses = ctx.isPrivate ? ctx.session : session.defaultSession;
-    await ses.setProxy(proxyConfig);
-
-    // Verify the proxy works by probing a fast IP check endpoint
-    const probeOk = await new Promise((resolve) => {
-      let done = false;
-      const finish = (val) => { if (!done) { done = true; resolve(val); } };
-      const timer = setTimeout(() => finish(false), 8000);
-      try {
-        const req = net.request({ url: 'https://api.ipify.org?format=json', session: ses });
-        req.on('response', res => { clearTimeout(timer); finish(res.statusCode === 200); });
-        req.on('error', () => { clearTimeout(timer); finish(false); });
-        req.end();
-      } catch(e) { clearTimeout(timer); finish(false); }
-    });
-
-    if (!probeOk) {
-      // Proxy didn't work — reset to direct
-      await ses.setProxy({ proxyRules: 'direct://' });
+    await applyProxy(ctx, proxy);
+    if (!(await probeProxy(vpnSessions(ctx)[0]))) {
+      await applyProxy(ctx, null);
       return { ok: false, error: 'Proxy unreachable' };
     }
-
-    // Success — store state
-    vpnState.set(ctx.id, { active: true, proxy, country });
-
-    // Notify renderer
-    if (!ctx.mainWindow.isDestroyed()) {
-      ctx.mainWindow.webContents.send('vpn-state-changed', { active: true, country });
-    }
-
+    vpnState.set(ctx.id, { active: true, proxy, country,
+      fallbacks: (Array.isArray(fallbacks) ? fallbacks : []).filter(isValidProxy), failing: false });
+    vpnNotify(ctx, { active: true, country });
     console.log(`[Nova VPN] Connected via ${proxy} (${country})`);
     return { ok: true };
-
   } catch (err) {
     console.error('[Nova VPN] Error:', err.message);
-    // Reset proxy on error
-    try {
-      const ses = ctx.isPrivate ? ctx.session : session.defaultSession;
-      await ses.setProxy({ proxyRules: 'direct://' });
-    } catch {}
+    try { await applyProxy(ctx, null); } catch {}
     return { ok: false, error: err.message };
   }
 });
@@ -1026,14 +1326,10 @@ ipcMain.handle('vpn-disconnect', async (e) => {
   const ctx = getCtx(e.sender);
   if (!ctx) return { ok: false };
   try {
-    const ses = ctx.isPrivate ? ctx.session : session.defaultSession;
-    // Reset to direct connection (no proxy)
-    await ses.setProxy({ proxyRules: 'direct://' });
+    await applyProxy(ctx, null);
     vpnState.delete(ctx.id);
     console.log('[Nova VPN] Disconnected — direct connection restored');
-    if (!ctx.mainWindow.isDestroyed()) {
-      ctx.mainWindow.webContents.send('vpn-state-changed', { active: false });
-    }
+    vpnNotify(ctx, { active: false });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -1052,28 +1348,39 @@ ipcMain.handle('vpn-get-state', (e) => {
 // BrowserView is a native layer above HTML; panels must be in uncovered area
 // ── Page dialog from BrowserView (via preload-page.js) ────────────────────────
 // Receives alert/confirm/prompt from web pages and forwards to renderer
-ipcMain.on('page-dialog', (e, { id, type, msg, defaultVal }) => {
-  // Find which window context this BrowserView belongs to
-  let ctx = null;
-  let tabId = null;
+// Each pending dialog is keyed by id so several tabs can have dialogs open at once.
+const _pendingPageDialogs = new Map(); // id → { resolve, sender }
+let _pageDialogSeq = 0;
+
+function requestPageDialog(sender, { type, msg, defaultVal }) {
+  const fallback = type === 'confirm' ? false : null;
+  let ctx = null, tabId = null;
   windowContexts.forEach(c => {
-    c.views.forEach((v, tid) => {
-      if (v.webContents === e.sender) { ctx = c; tabId = tid; }
-    });
+    c.views.forEach((v, tid) => { if (v.webContents === sender) { ctx = c; tabId = tid; } });
   });
-  if (!ctx) return;
+  if (!ctx || ctx.mainWindow.isDestroyed()) return Promise.resolve(fallback);
 
-  // Get origin from the page URL
   let origin = '';
-  try { origin = new URL(e.sender.getURL()).hostname; } catch {}
+  try { origin = new URL(sender.getURL()).hostname; } catch {}
 
-  // Store the sender so we can reply
-  ctx._dlgSender  = e.sender;
-  ctx._dlgId      = id;
+  const id = 'pd_' + (++_pageDialogSeq);
+  return new Promise(resolve => {
+    _pendingPageDialogs.set(id, { resolve, sender });
+    // If the tab goes away before the user answers, release the waiting page
+    sender.once('destroyed', () => {
+      if (_pendingPageDialogs.has(id)) { _pendingPageDialogs.delete(id); resolve(fallback); }
+    });
+    ctx.mainWindow.webContents.send('page-dialog-show', { id, type, msg, defaultVal, origin, tabId });
+  });
+}
 
-  // Forward to renderer (main window) to show the custom dialog UI
-  ctx.mainWindow.webContents.send('page-dialog-show', { id, type, msg, defaultVal, origin, tabId });
+// Blocking alert/confirm/prompt: the page waits until returnValue is set
+ipcMain.on('page-dialog-sync', (e, payload) => {
+  requestPageDialog(e.sender, payload).then(result => {
+    try { e.returnValue = result === undefined ? null : result; } catch {}
+  });
 });
+ipcMain.handle('page-dialog-async', (e, payload) => requestPageDialog(e.sender, payload));
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1100,52 +1407,74 @@ let _dohEnabled = false;
 let _dohProvider = 'cloudflare'; // cloudflare | google | nextdns | quad9
 
 const DOH_PROVIDERS = {
-  cloudflare: 'https://cloudflare-dns.com/dns-query{?dns}',
-  google:     'https://dns.google/dns-query{?dns}',
-  nextdns:    'https://dns.nextdns.io/{?dns}',
-  quad9:      'https://dns.quad9.net/dns-query{?dns}',
-  disabled:   '',
+  cloudflare: 'https://cloudflare-dns.com/dns-query',
+  google:     'https://dns.google/dns-query',
+  nextdns:    'https://dns.nextdns.io/dns-query',
+  quad9:      'https://dns.quad9.net/dns-query',
 };
 
 ipcMain.handle('set-doh', async (e, { enabled, provider }) => {
-  _dohEnabled   = enabled;
-  _dohProvider  = provider || 'cloudflare';
-  const template = enabled ? (DOH_PROVIDERS[_dohProvider] || DOH_PROVIDERS.cloudflare) : '';
-  // Apply to all sessions
-  const sessions = [session.defaultSession];
-  windowContexts.forEach(ctx => { if (ctx.session) sessions.push(ctx.session); });
-  for (const ses of sessions) {
-    try {
-      await ses.setProxy({
-        proxyRules: ses._vpnProxy || 'direct://',
-        proxyBypassRules: 'localhost,127.0.0.1,::1',
-      });
-      // Set DoH — Chromium handles this natively when the feature flag is set
-      if (ses.enableNetworkEmulation) { /* not available in all versions */ }
-    } catch(e) {}
+  // Note: this must NOT touch session proxies — that used to disconnect the VPN.
+  const prov = DOH_PROVIDERS[provider] ? provider : 'cloudflare';
+  try {
+    if (enabled) {
+      // 'automatic' = use DoH, fall back to normal DNS if the provider is unreachable
+      // ('secure' made every site fail with ERR_NAME_NOT_RESOLVED on networks that block DoH)
+      app.configureHostResolver({ secureDnsMode: 'automatic', secureDnsServers: [DOH_PROVIDERS[prov]] });
+    } else {
+      app.configureHostResolver({ secureDnsMode: 'off', secureDnsServers: [] });
+    }
+    _dohEnabled = !!enabled; _dohProvider = prov;
+    return { ok: true, provider: prov, enabled: _dohEnabled };
+  } catch (err) {
+    return { ok: false, error: err.message, provider: _dohProvider, enabled: _dohEnabled };
   }
-  // Store setting
-  try { require('electron').app.commandLine.appendSwitch('doh-server', template); } catch(e) {}
-  return { ok: true, provider: _dohProvider, enabled };
 });
 
 ipcMain.handle('get-doh', () => ({ enabled: _dohEnabled, provider: _dohProvider }));
 
 // ── Global Privacy Control — add Sec-GPC header ───────────────────────────
 let _gpcEnabled = true;
+let _blockImages = false;  // Settings → "Show images" off
+let _jsEnabled   = true;   // Settings → "JavaScript"
+
+ipcMain.on('set-image-blocking', (e, { block } = {}) => {
+  _blockImages = !!block; // enforced by installSessionHooks' onBeforeRequest
+});
+
+// Toggle JavaScript in every open tab (new tabs pick it up from webPreferences)
+async function applyJsSetting(view) {
+  const wc = view.webContents;
+  if (wc.isDestroyed()) return;
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    await wc.debugger.sendCommand('Emulation.setScriptExecutionDisabled', { value: !_jsEnabled });
+    wc.reload();
+  } catch (err) { console.warn('[Nova] JS toggle failed:', err.message); }
+}
+ipcMain.on('set-javascript', (e, { enabled } = {}) => {
+  const next = enabled !== false;
+  if (next === _jsEnabled) return;
+  _jsEnabled = next;
+  windowContexts.forEach(ctx => ctx.views.forEach(v => applyJsSetting(v)));
+});
+
+ipcMain.handle('hard-reload', (e, { tabId } = {}) => {
+  const ctx = getCtx(e.sender); const v = ctx?.views.get(tabId);
+  if (v) reloadView(v, true);
+  return { ok: !!v };
+});
+
+// Replace the whole bookmark list (bookmark-all-tabs, reordering, editing)
+ipcMain.handle('save-bookmarks', (e, { bookmarks: list } = {}) => {
+  if (!Array.isArray(list)) return { ok: false };
+  bookmarks = list.filter(b => b && typeof b === 'object').map(b => ({ ...b, ts: b.ts || Date.now() }));
+  writeJ(BM_FILE, bookmarks);
+  broadcast('bookmarks-updated', bookmarks);
+  return { ok: true };
+});
 ipcMain.on('set-gpc', (e, { enabled }) => {
-  _gpcEnabled = enabled;
-  const applyGPC = (ses) => {
-    ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, cb) => {
-      const h = { ...details.requestHeaders };
-      if (_gpcEnabled) h['Sec-GPC'] = '1';
-      else delete h['Sec-GPC'];
-      if (h['User-Agent']) h['User-Agent'] = h['User-Agent'].replace(/\s*Electron\/[\d.]+/g, '');
-      cb({ requestHeaders: h });
-    });
-  };
-  applyGPC(session.defaultSession);
-  windowContexts.forEach(ctx => { if (ctx.session) applyGPC(ctx.session); });
+  _gpcEnabled = !!enabled; // applied by installSessionHooks' onBeforeSendHeaders
 });
 
 
@@ -1156,26 +1485,8 @@ ipcMain.on('set-gpc', (e, { enabled }) => {
 let _httpsOnly = false;
 
 ipcMain.handle('set-https-only', (e, { enabled }) => {
-  _httpsOnly = enabled;
-  // Apply webRequest rule to upgrade/block HTTP requests
-  const applyRule = (ses) => {
-    try {
-      ses.webRequest.onBeforeRequest({ urls: ['http://*/*'] }, (details, callback) => {
-        if (!_httpsOnly) return callback({});
-        // Skip localhost and local IPs
-        try {
-          const h = new URL(details.url).hostname;
-          if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local')) return callback({});
-        } catch(e) {}
-        // Upgrade to HTTPS
-        const httpsUrl = details.url.replace(/^http:\/\//, 'https://');
-        callback({ redirectURL: httpsUrl });
-      });
-    } catch(err) {}
-  };
-  applyRule(session.defaultSession);
-  windowContexts.forEach(ctx => { if (ctx.session) applyRule(ctx.session); });
-  return { ok: true, enabled };
+  _httpsOnly = !!enabled; // enforced by installSessionHooks' onBeforeRequest
+  return { ok: true, enabled: _httpsOnly };
 });
 
 ipcMain.handle('get-https-only', () => ({ enabled: _httpsOnly }));
@@ -1260,8 +1571,9 @@ ipcMain.handle('set-device-emulation', async (e, { device }) => {
 // ══════════════════════════════════════════════════════════════════════════════
 // COOKIE MANAGER — View and delete cookies per site
 // ══════════════════════════════════════════════════════════════════════════════
-ipcMain.handle('get-cookies', async (e, { url }) => {
-  const ses = session.defaultSession;
+const sesFor = sender => { const ctx = getCtx(sender); return ctx?.isPrivate ? ctx.session : session.defaultSession; };
+ipcMain.handle('get-cookies', async (e, { url } = {}) => {
+  const ses = sesFor(e.sender);
   try {
     const cookies = url
       ? await ses.cookies.get({ url })
@@ -1276,13 +1588,13 @@ ipcMain.handle('get-cookies', async (e, { url }) => {
 
 ipcMain.handle('delete-cookie', async (e, { url, name }) => {
   try {
-    await session.defaultSession.cookies.remove(url, name);
+    await sesFor(e.sender).cookies.remove(url, name);
     return { ok: true };
   } catch(err) { return { ok: false, error: err.message }; }
 });
 
-ipcMain.handle('clear-cookies', async (e, { domain }) => {
-  const ses = session.defaultSession;
+ipcMain.handle('clear-cookies', async (e, { domain } = {}) => {
+  const ses = sesFor(e.sender);
   try {
     if (domain) {
       const cookies = await ses.cookies.get({ domain });
@@ -1447,10 +1759,8 @@ let _networkLog = []; // Recent requests, max 500
 const MAX_NET_LOG = 500;
 
 function _hookNetworkMonitor(ses) {
-  ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, cb) => {
-    // Already logging in isBlocked — just store for dev panel
-    cb({});
-  });
+  // Do NOT register onBeforeRequest here: it would replace the tracker blocker
+  // installed by installSessionHooks (one listener per event per session).
   ses.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => {
     if (_networkLog.length >= MAX_NET_LOG) _networkLog.shift();
     _networkLog.push({
@@ -1464,7 +1774,11 @@ function _hookNetworkMonitor(ses) {
       duration:   0,
     });
   });
+  // The ONLY onErrorOccurred listener for this session (a second one would replace it):
+  // it feeds both the dev network log and VPN failover.
   ses.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => {
+    // Background requests failing through a dead VPN proxy (YouTube then shows "offline")
+    vpnNoteError(ses, details);
     if (_networkLog.length >= MAX_NET_LOG) _networkLog.shift();
     _networkLog.push({
       id: details.id, method: details.method || 'GET', url: details.url,
@@ -1556,14 +1870,15 @@ let _cleanExit = false;
 
 function saveSession(ctx) {
   try {
-    if (!ctx?.views) return;
+    if (!ctx?.views || ctx.isPrivate) return; // private windows are never written to disk
     const tabs = [];
     ctx.views.forEach((v, id) => {
+      if (ctx.privateTabIds.has(id)) return;
       try {
         if (!v.webContents.isDestroyed()) {
-          const url = v.webContents.getURL();
+          const url = v._errorUrl || v.webContents.getURL(); // never persist the data: error page
           const title = v.webContents.getTitle();
-          if (url && !url.startsWith('devtools:')) tabs.push({ id, url, title });
+          if (url && !/^(devtools|data):/i.test(url)) tabs.push({ id, url, title });
         }
       } catch(e) {}
     });
@@ -1594,8 +1909,8 @@ ipcMain.on('split-divider-drag', (e, { ratio }) => {
   ctx.splitRatio = Math.max(0.2, Math.min(0.8, ratio || 0.5));
   const pv = ctx.views.get(ctx.activeViewId);
   const sv = ctx.views.get(ctx.splitSecondaryId);
-  if (pv) pv.setBounds(getContentBounds(ctx, 'left'));
-  if (sv) sv.setBounds(getContentBounds(ctx, 'right'));
+  placeView(ctx, pv, 'left');
+  placeView(ctx, sv, 'right');
 });
 
 ipcMain.handle('open-google-auth', async (e) => {
@@ -1629,8 +1944,8 @@ ipcMain.handle('open-google-auth', async (e) => {
           const idToken = params.get('id_token');
           const accessToken = params.get('access_token');
           if (idToken || accessToken) {
-            authWin.close();
             resolve({ idToken, accessToken });
+            authWin.close();
             return;
           }
         } catch {}
@@ -1638,6 +1953,7 @@ ipcMain.handle('open-google-auth', async (e) => {
       // Firebase auth handler finishes — try to extract token from page
       if (url.includes('firebaseapp.com/__/auth/handler')) {
         setTimeout(() => {
+          if (authWin.isDestroyed()) return;
           authWin.webContents.executeJavaScript(`
             (function(){
               try {
@@ -1646,7 +1962,7 @@ ipcMain.handle('open-google-auth', async (e) => {
               } catch { return null; }
             })()
           `).then(data => {
-            if (data?.idToken) { authWin.close(); resolve(data); }
+            if (data?.idToken) { if (!authWin.isDestroyed()) authWin.close(); resolve(data); }
           }).catch(() => {});
         }, 1500);
       }
@@ -1656,41 +1972,56 @@ ipcMain.handle('open-google-auth', async (e) => {
     authWin.on('closed', () => resolve(null));
 
     // Timeout after 5 minutes
-    setTimeout(() => { try { authWin.close(); } catch {} resolve(null); }, 300000);
+    const timeout = setTimeout(() => { try { if (!authWin.isDestroyed()) authWin.close(); } catch {} resolve(null); }, 300000);
+    authWin.on('closed', () => clearTimeout(timeout));
   });
 });
 
 // ── Dialog visibility: hide BrowserView while dialog is showing ──────────────
 // Since BrowserView is a native OS layer above ALL HTML, we must move it
 // completely below the visible area while dialogs, auth modals, etc. are showing.
-ipcMain.on('overlay-show', (e) => {
+// The UI's overlay manager sends these whenever a menu, panel or dialog starts or
+// stops overlapping the page. Before moving the page away we screenshot it, so the
+// UI can show the picture behind the panel instead of an empty area.
+ipcMain.on('overlay-show', async (e) => {
   const ctx = getCtx(e.sender); if(!ctx) return;
+  if (ctx._overlayOpen) return;
   ctx._overlayOpen = true;
-  // Move BrowserView completely off-screen (below the window)
-  ctx.views.forEach(v => {
+  const seq = ctx._overlaySeq = (ctx._overlaySeq || 0) + 1;
+  const shots = [];
+  const ids = [ctx.activeViewId, ctx.splitActive ? ctx.splitSecondaryId : null];
+  for (const [i, id] of ids.entries()) {
+    const v = id && ctx.views.get(id);
+    if (!v || v.webContents.isDestroyed() || v._awaitingPaint) continue;
     try {
-      const [w, h] = ctx.mainWindow.getContentSize();
-      v.setBounds({ x: 0, y: h + 100, width: w, height: 100 });
-    } catch(err) {}
-  });
+      // capturePage() can hang when the window isn't painting (occluded / just
+      // restored) — never let that keep the page on top of the menu
+      const img = await Promise.race([v.webContents.capturePage(), new Promise(r => setTimeout(() => r(null), 300))]);
+      if (img && !img.isEmpty()) shots.push({ bounds: getContentBounds(ctx, ctx.splitActive ? (i ? 'right' : 'left') : 'full'), dataUrl: img.toDataURL() });
+    } catch {}
+  }
+  // Overlay already closed again while we were capturing
+  if (!ctx._overlayOpen || seq !== ctx._overlaySeq || ctx.mainWindow.isDestroyed()) return;
+  ctx.mainWindow.webContents.send('page-snapshot', shots);
+  // Move BrowserViews completely off-screen (below the window)
+  repositionView(ctx); // _overlayOpen is set, so placeView parks the page(s) off-window at full size
 });
 ipcMain.on('overlay-hide', (e) => {
   const ctx = getCtx(e.sender); if(!ctx) return;
+  if (!ctx._overlayOpen) return;
   ctx._overlayOpen = false;
+  ctx._overlaySeq = (ctx._overlaySeq || 0) + 1;
   repositionView(ctx); // restore normal position
+  // The page is back on top; drop the screenshot a frame later (no flash)
+  setTimeout(() => { if (!ctx.mainWindow.isDestroyed() && !ctx._overlayOpen) ctx.mainWindow.webContents.send('page-snapshot', []); }, 60);
 });
 
 // ── Dialog response from renderer ────────────────────────────────────────────
 ipcMain.on('dialog-response', (e, { id, result }) => {
-  const ctx = getCtx(e.sender); if(!ctx) return;
-  // Legacy pending dialog callback
-  if (ctx._pendingDialog) { ctx._pendingDialog(result); ctx._pendingDialog = null; }
-  if (ctx._preventingUnload) { ctx._preventingUnload = false; }
-  // Reply to the BrowserView preload-page.js that is waiting for the response
-  if (ctx._dlgSender && !ctx._dlgSender.isDestroyed()) {
-    ctx._dlgSender.send('page-dialog-response', { id: id || ctx._dlgId, result });
-    ctx._dlgSender = null; ctx._dlgId = null;
-  }
+  const pending = _pendingPageDialogs.get(id);
+  if (!pending) return;
+  _pendingPageDialogs.delete(id);
+  pending.resolve(result);
 });
 
 // ── Permission response ───────────────────────────────────────────────────────
@@ -1792,7 +2123,11 @@ ipcMain.on('find-in-page', (e,{tabId,text,forward,findNext}) => { const ctx=getC
 ipcMain.on('stop-finding', (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.stopFindInPage('clearSelection'); });
 
 // Zoom
-ipcMain.on('set-zoom', (e,{tabId,factor}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(!v) return; v.webContents.setZoomFactor(factor); ctx.mainWindow.webContents.send('zoom-changed',{tabId,zoom:Math.round(factor*100)}); });
+ipcMain.on('set-zoom', (e,{tabId,factor,zoom}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(!v) return;
+  if (!(factor > 0) && zoom > 0) factor = zoom / 100;   // default-zoom setting sends a percentage
+  if (!(factor > 0)) return;
+  factor = Math.max(0.25, Math.min(5, factor));
+  v.webContents.setZoomFactor(factor); ctx.mainWindow.webContents.send('zoom-changed',{tabId,zoom:Math.round(factor*100)}); });
 
 // Downloads
 ipcMain.on('open-devtools', (e, { tabId }) => {
@@ -1826,7 +2161,13 @@ ipcMain.handle('pick-extension-folder', async e => {
   const ctx=getCtx(e.sender);
   return dialog.showOpenDialog(ctx?.mainWindow, { properties:['openDirectory'], title:'Select Unpacked Extension Folder' });
 });
-ipcMain.handle('load-extension', async (e, { extPath }) => {
+ipcMain.handle('load-extension', async (e, { extPath } = {}) => {
+  if (!extPath) {
+    const ctx = getCtx(e.sender);
+    const res = await dialog.showOpenDialog(ctx?.mainWindow, { properties:['openDirectory'], title:'Select Unpacked Extension Folder' });
+    if (res.canceled || !res.filePaths[0]) return { success: false, error: 'cancelled' };
+    extPath = res.filePaths[0];
+  }
   try {
     const loaded = await session.defaultSession.loadExtension(extPath, { allowFileAccess: true });
     const extInfo = { id: loaded.id, name: loaded.name, version: loaded.version||'?', path: extPath, enabled: true };
@@ -1844,46 +2185,201 @@ ipcMain.on('remove-extension', async (e, { extId, extPath }) => {
   broadcast('extensions-updated', loadedExts);
 });
 
+// ══════════════════════════════════════════════════════════════════════════════
+// PASSWORD MANAGER — encrypted vault (see password-vault.js for the crypto)
+// Secrets stay in this process; pages only ever receive credentials for their
+// own origin, one entry at a time, after the user picks it.
+// ══════════════════════════════════════════════════════════════════════════════
+const { PasswordVault, generatePassword, normalizeOrigin, originsMatch } = require('./password-vault');
+const vault = new PasswordVault(path.join(DATA_DIR, 'passwords.nova'), { safeStorage });
+const PM_SETTINGS_FILE = path.join(DATA_DIR, 'password-settings.json');
+let pmSettings = { offerSave: true, autoFill: false, autoLockMin: 15, neverSave: [], ...readJ(PM_SETTINGS_FILE, {}) };
+const pmPending = new Map(); // offerId → { origin, username, password, updateId, expires }
+let _pmLockTimer = null, _pmOfferSeq = 0;
+
+const pmStatus = () => ({ ...vault.status(), settings: { offerSave: pmSettings.offerSave, autoFill: pmSettings.autoFill, autoLockMin: pmSettings.autoLockMin } });
+function pmBroadcast() { broadcast('pm-state', pmStatus()); }
+function pmLock() {
+  clearTimeout(_pmLockTimer); _pmLockTimer = null;
+  if (vault.isUnlocked()) { vault.lock(); pmBroadcast(); }
+}
+// Auto-lock after N idle minutes (any vault use resets the timer)
+function pmTouch() {
+  clearTimeout(_pmLockTimer); _pmLockTimer = null;
+  if (vault.isUnlocked() && pmSettings.autoLockMin > 0) _pmLockTimer = setTimeout(pmLock, pmSettings.autoLockMin * 60000);
+}
+// Which tab (BrowserView) sent this IPC, and is it the top-level page?
+function pmViewFor(e) {
+  let found = null;
+  windowContexts.forEach(ctx => ctx.views.forEach((v, tabId) => { if (v.webContents === e.sender) found = { ctx, tabId }; }));
+  if (!found) return null;
+  if (e.senderFrame && e.sender.mainFrame && e.senderFrame !== e.sender.mainFrame) return null; // no iframes
+  return found;
+}
+// Origin of the page as Nova sees it — never trust an origin sent by the page
+function pmPageOrigin(e) {
+  try {
+    const u = new URL(e.sender.getURL());
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return u.origin.toLowerCase();
+  } catch {}
+  return null; // plain-HTTP and other schemes never get passwords
+}
+// UI-only handlers: the sender must be a Nova window, never a web page
+const pmUi = (channel, fn) => ipcMain.handle(channel, async (e, arg) => {
+  if (!getCtx(e.sender)) return { ok: false, error: 'Not allowed' };
+  try { const r = await fn(arg || {}, e); pmTouch(); return r; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+
+// ── Called from web pages (preload-page.js) ──────────────────────────────────
+ipcMain.handle('pm-query', (e) => {
+  const v = pmViewFor(e), origin = pmPageOrigin(e);
+  if (!v || !origin || !vault.exists()) return { available: false };
+  if (!vault.isUnlocked()) return { available: true, locked: true, accounts: [] };
+  pmTouch();
+  return { available: true, locked: false, autoFill: pmSettings.autoFill,
+           accounts: vault.findForOrigin(origin).map(m => ({ id: m.id, username: m.username })) };
+});
+ipcMain.handle('pm-fill', (e, { id } = {}) => {
+  const v = pmViewFor(e), origin = pmPageOrigin(e);
+  if (!v || !origin || !vault.isUnlocked()) return null;
+  const entry = vault.get(id);
+  if (!entry || !originsMatch(entry.origin, origin)) return null; // only this site's own credentials
+  pmTouch();
+  return { username: entry.username, password: entry.password };
+});
+ipcMain.on('pm-request-unlock', (e) => {
+  const v = pmViewFor(e); if (!v || v.ctx.mainWindow.isDestroyed()) return;
+  v.ctx.mainWindow.webContents.send('pm-unlock-request', {});
+});
+ipcMain.on('pm-capture', (e, { username, password } = {}) => {
+  const v = pmViewFor(e), origin = pmPageOrigin(e);
+  if (!v || !origin || !pmSettings.offerSave || typeof password !== 'string' || !password || password.length > 512) return;
+  if (pmSettings.neverSave.includes(origin)) return;
+  username = typeof username === 'string' ? username.slice(0, 256) : '';
+  let updateId = null;
+  if (vault.isUnlocked()) {
+    for (const m of vault.findForOrigin(origin)) {
+      if (m.username !== username) continue;
+      if (vault.get(m.id).password === password) return; // already saved
+      updateId = m.id;
+    }
+  }
+  for (const [k, p] of pmPending) if (p.origin === origin && p.username === username && p.password === password) return; // duplicate
+  const id = 'pmo_' + (++_pmOfferSeq);
+  pmPending.set(id, { origin, username, password, updateId, expires: Date.now() + 5 * 60000 });
+  setTimeout(() => pmPending.delete(id), 5 * 60000);
+  if (!v.ctx.mainWindow.isDestroyed())
+    v.ctx.mainWindow.webContents.send('pm-offer-save', { id, origin, username, update: !!updateId, tabId: v.tabId });
+});
+
+// ── Called from the Nova UI ──────────────────────────────────────────────────
+pmUi('pm-status', () => pmStatus());
+pmUi('pm-setup', async ({ master }) => { await vault.create(master); pmBroadcast(); return { ok: true }; });
+pmUi('pm-unlock', async ({ master }) => {
+  const r = await vault.unlock(master);
+  if (r.ok) pmBroadcast();
+  return r;
+});
+pmUi('pm-lock', () => { pmLock(); return { ok: true }; });
+pmUi('pm-list', () => ({ ok: true, items: vault.list() }));
+pmUi('pm-reveal', ({ id }) => {
+  const entry = vault.get(id); if (!entry) return { ok: false, error: 'Not found' };
+  return { ok: true, password: entry.password, notes: entry.notes };
+});
+pmUi('pm-add', (d) => { const id = vault.add(d); pmBroadcast(); return { ok: true, id }; });
+pmUi('pm-update', ({ id, ...patch }) => { vault.update(id, patch); pmBroadcast(); return { ok: true }; });
+pmUi('pm-delete', ({ id }) => { vault.remove(id); pmBroadcast(); return { ok: true }; });
+pmUi('pm-change-master', async ({ current, next }) => { await vault.changeMaster(current, next); return { ok: true }; });
+pmUi('pm-generate', (opts) => ({ ok: true, password: generatePassword(opts) }));
+pmUi('pm-reset', () => { pmLock(); vault.destroy(); pmPending.clear(); pmBroadcast(); return { ok: true }; });
+pmUi('pm-settings', (s) => {
+  if (typeof s.offerSave === 'boolean') pmSettings.offerSave = s.offerSave;
+  if (typeof s.autoFill === 'boolean') pmSettings.autoFill = s.autoFill;
+  if (Number.isFinite(s.autoLockMin)) pmSettings.autoLockMin = Math.max(0, Math.min(1440, s.autoLockMin | 0));
+  writeJ(PM_SETTINGS_FILE, pmSettings);
+  pmTouch();
+  return { ok: true, settings: pmStatus().settings };
+});
+pmUi('pm-offer-respond', ({ id, action }) => {
+  const p = pmPending.get(id);
+  if (!p) return { ok: false, error: 'This save request expired.' };
+  if (action === 'never') {
+    if (!pmSettings.neverSave.includes(p.origin)) { pmSettings.neverSave.push(p.origin); writeJ(PM_SETTINGS_FILE, pmSettings); }
+    pmPending.delete(id); return { ok: true };
+  }
+  if (action !== 'save') { pmPending.delete(id); return { ok: true }; }
+  if (!vault.isUnlocked()) return { ok: false, error: 'locked' };
+  // Re-check for an existing entry now that the vault is unlocked
+  const existing = vault.findForOrigin(p.origin).find(m => m.username === p.username);
+  if (existing) vault.update(existing.id, { password: p.password });
+  else vault.add({ origin: p.origin, username: p.username, password: p.password });
+  pmPending.delete(id);
+  pmBroadcast();
+  return { ok: true, updated: !!existing };
+});
+pmUi('pm-never-list', () => ({ ok: true, origins: [...pmSettings.neverSave] }));
+pmUi('pm-never-remove', ({ origin }) => {
+  pmSettings.neverSave = pmSettings.neverSave.filter(o => o !== origin); writeJ(PM_SETTINGS_FILE, pmSettings);
+  return { ok: true };
+});
+
+// Breach check via Have I Been Pwned "range" API (k-anonymity): only the first
+// 5 hex characters of the password's SHA-1 leave the machine, never the password.
+function hibpCount(password) {
+  const sha1 = require('crypto').createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
+  const prefix = sha1.slice(0, 5), suffix = sha1.slice(5);
+  return new Promise((resolve, reject) => {
+    const req = net.request({ url: `https://api.pwnedpasswords.com/range/${prefix}`, method: 'GET' });
+    req.setHeader('Add-Padding', 'true'); // hide the real response size
+    let body = '';
+    const timer = setTimeout(() => { req.abort(); reject(new Error('timeout')); }, 15000);
+    req.on('response', res => {
+      res.on('data', c => { body += c.toString(); });
+      res.on('end', () => {
+        clearTimeout(timer);
+        if (res.statusCode !== 200) return reject(new Error('HTTP ' + res.statusCode));
+        const line = body.split(/\r?\n/).find(l => l.startsWith(suffix + ':'));
+        resolve(line ? parseInt(line.split(':')[1], 10) || 0 : 0);
+      });
+    });
+    req.on('error', err => { clearTimeout(timer); reject(err); });
+    req.end();
+  });
+}
+pmUi('pm-breach-check', async () => {
+  const results = [];
+  for (const m of vault.list()) {
+    try { results.push({ id: m.id, count: await hibpCount(vault.get(m.id).password) }); }
+    catch (err) { results.push({ id: m.id, error: err.message }); }
+  }
+  return { ok: true, results };
+});
+
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
+  // Lock the password vault when the computer locks or sleeps
+  try {
+    const { powerMonitor } = require('electron');
+    powerMonitor.on('lock-screen', pmLock);
+    powerMonitor.on('suspend', pmLock);
+  } catch {}
   // Register nova:// as a privileged protocol (enables WebAuthn as a secure context)
   try {
     const { protocol } = require('electron');
     protocol.registerFileProtocol('nova', (request, callback) => {
-      const url = request.url.replace('nova://', '').split('?')[0];
-      const filePath = path.join(__dirname, 'src', url === 'newtab' || url === '' ? 'index.html' : url);
+      const url = decodeURIComponent(request.url.replace('nova://', '').split(/[?#]/)[0]).replace(/\/+$/, '');
+      const filePath = path.resolve(UI_DIR, url === 'newtab' || url === '' ? 'index.html' : url);
+      // Never serve files outside the UI folder (nova://../../secret)
+      if (filePath !== UI_DIR && !filePath.startsWith(UI_DIR + path.sep)) return callback({ error: -10 }); // ACCESS_DENIED
       callback({ path: filePath });
     });
   } catch(e) { /* already registered */ }
 
-  // Block trackers on default session
-  session.defaultSession.webRequest.onBeforeRequest({ urls:['*://*/*'] }, (details, cb) => {
-    // Block the Nova dev secret URL at network level
-    if (details.url.toLowerCase().includes('nova-d.access')) return cb({ cancel: true });
-    if (isBlocked(details.url)) { blockedCount++; broadcast('blocked-count',blockedCount); return cb({cancel:true}); }
-    cb({});
-  });
-  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
-    const h = { ...details.responseHeaders };
-    delete h['x-frame-options']; delete h['X-Frame-Options'];
-    cb({ responseHeaders: h });
-  });
-  // Strip Electron from outgoing requests
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls:['*://*/*'] }, (details, cb) => {
-    const h = { ...details.requestHeaders };
-    if (h['User-Agent']) h['User-Agent'] = h['User-Agent'].replace(/\s*Electron\/[\d.]+/g,'');
-    cb({ requestHeaders: h });
-  });
-  // Downloads
-  session.defaultSession.on('will-download', (e, item) => {
-    const id=++dlId, filename=item.getFilename(), savePath=path.join(DL_DIR,filename);
-    item.setSavePath(savePath);
-    const info = { id, filename, url:item.getURL(), path:savePath, size:item.getTotalBytes(), received:0, state:'progressing' };
-    dlMap.set(id, info);
-    broadcast('download-started', info);
-    item.on('updated', () => { info.received=item.getReceivedBytes(); broadcast('download-progress',{id,received:info.received,size:info.size}); });
-    item.on('done', (e, state) => { info.state=state; info.received=item.getReceivedBytes(); broadcast('download-complete',{id,state,path:savePath,filename}); });
-  });
+  // Tracker blocking, HTTPS-only, GPC, UA and header rules for the default session
+  // (also installs the downloads handler and the dev-mode network log)
+  installSessionHooks(session.defaultSession);
 
   await loadSavedExtensions();
 
@@ -1900,5 +2396,13 @@ app.whenReady().then(async () => {
 
   createWindow(false);
 });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { try { pmLock(); } catch {} });
+// GPU process reset (common on Windows after sleep / long minimize): pages can stay
+// blank until repainted, so re-layout and invalidate every window's pages.
+app.on('child-process-gone', (_e, details) => {
+  if (details.type !== 'GPU') return;
+  console.warn('[Nova] GPU process gone:', details.reason, '— repainting pages');
+  setTimeout(() => windowContexts.forEach(ctx => refreshViews(ctx)), 500);
+});
+app.on('window-all-closed',() => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate',          () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(false); });

@@ -2599,7 +2599,8 @@ html.theme-light .nt-card { background: #ffffff; border-color: #e2e8f0; color: #
           <div class="sp-row-label"><div class="sp-row-title">Default Model</div><div class="sp-row-desc">Which AI to use when you click "Ask Nova"</div></div>
           <div class="sp-row-ctrl">
             <select class="sp-select" id="sp-ai-provider">
-              <option value="groq-free">Groq (Free — llama3)</option>
+              <option value="groq-free">Groq (Free API key)</option>
+              <option value="together-free">Together AI (Free API key)</option>
               <option value="puter-claude">Puter.js — Claude (Free w/ puter.com account)</option>
               <option value="puter-gpt4o">Puter.js — GPT-4o (Free w/ puter.com account)</option>
               <option value="anthropic">Anthropic Claude (API key)</option>
@@ -2697,7 +2698,17 @@ html.theme-light .nt-card { background: #ffffff; border-color: #e2e8f0; color: #
     <!-- PASSWORDS -->
     <div class="sp-section" id="sp-passwords">
       <div class="sp-page-title">Passwords</div>
-      <div class="sp-page-sub">Manage saved passwords and autofill settings.</div>
+      <div class="sp-page-sub">Saved passwords are encrypted on this device with your master password (Argon2id/scrypt + AES-256-GCM). Nova can't read them without it.</div>
+      <div class="sp-group">
+        <div class="sp-row">
+          <div class="sp-row-icon" style="background:rgba(129,140,248,.15)"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="var(--acc)" stroke-width="1.4"><rect x="2.5" y="7" width="9" height="5.5" rx="1.3"/><path d="M4.5 7V5.5a2.5 2.5 0 015 0V7"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title" id="pm-vault-title">Password vault</div><div class="sp-row-desc" id="sp-pw-count">Checking…</div></div>
+          <div class="sp-row-ctrl" style="gap:6px;display:flex">
+            <button class="sp-btn" id="pm-vault-btn">…</button>
+            <button class="sp-btn" id="pm-lock-btn" style="display:none">Lock</button>
+          </div>
+        </div>
+      </div>
       <div class="sp-group">
         <div class="sp-row">
           <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="7" width="9" height="5.5" rx="1.3"/><path d="M4.5 7V5.5a2.5 2.5 0 015 0V7"/><circle cx="7" cy="10" r=".9" fill="currentColor" stroke="none"/></svg></div>
@@ -2706,20 +2717,50 @@ html.theme-light .nt-card { background: #ffffff; border-color: #e2e8f0; color: #
         </div>
         <div class="sp-row">
           <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1a6 6 0 100 12A6 6 0 007 1zM7 5v4M7 9.5v.5" stroke-linecap="round"/></svg></div>
-          <div class="sp-row-label"><div class="sp-row-title">Auto sign-in</div><div class="sp-row-desc">Automatically sign in using saved credentials</div></div>
-          <div class="sp-row-ctrl"><label class="sp-toggle"><input type="checkbox" id="sp-auto-signin" checked/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label></div>
+          <div class="sp-row-label"><div class="sp-row-title">Auto-fill</div><div class="sp-row-desc">Fill the sign-in form automatically when a site has exactly one saved account (never submits it)</div></div>
+          <div class="sp-row-ctrl"><label class="sp-toggle"><input type="checkbox" id="sp-auto-signin"/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label></div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="5.5"/><path d="M7 4v3l2 1.5" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Auto-lock</div><div class="sp-row-desc">Lock the vault after this much inactivity (it also locks when the computer locks or sleeps)</div></div>
+          <div class="sp-row-ctrl"><select class="sp-select" id="pm-autolock">
+            <option value="1">1 minute</option><option value="5">5 minutes</option><option value="15">15 minutes</option>
+            <option value="60">1 hour</option><option value="240">4 hours</option><option value="0">Never</option></select></div>
         </div>
         <div class="sp-row">
           <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 7l3 3 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-          <div class="sp-row-label"><div class="sp-row-title">Check passwords for breaches</div><div class="sp-row-desc">Alert you if saved passwords are found in data leaks</div></div>
-          <div class="sp-row-ctrl"><label class="sp-toggle"><input type="checkbox" id="sp-pw-breach" checked/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label></div>
+          <div class="sp-row-label"><div class="sp-row-title">Check passwords for breaches</div><div class="sp-row-desc" id="pm-breach-desc">Checks Have I Been Pwned. Only the first 5 characters of each password's SHA-1 hash are sent, never the password.</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="pm-breach-btn">Check now</button></div>
         </div>
       </div>
-      <div class="sp-group">
-        <div class="sp-row">
-          <div class="sp-row-icon" style="background:rgba(129,140,248,.15)"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="var(--acc)" stroke-width="1.4"><rect x="2.5" y="7" width="9" height="5.5" rx="1.3"/><path d="M4.5 7V5.5a2.5 2.5 0 015 0V7"/></svg></div>
-          <div class="sp-row-label"><div class="sp-row-title">Saved Passwords</div><div class="sp-row-desc" id="sp-pw-count">No passwords saved yet</div></div>
-          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-view-passwords-btn">View All</button></div>
+      <!-- Vault contents (shown when unlocked) -->
+      <div class="sp-group" id="pm-manager" style="display:none;padding:12px 14px">
+        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <input class="sp-input" id="pm-search" placeholder="Search passwords…" style="flex:1;min-width:160px" autocomplete="off" spellcheck="false"/>
+          <button class="sp-btn" id="pm-add-btn">+ Add</button>
+          <button class="sp-btn" id="pm-gen-btn" title="Generate a strong password">Generate</button>
+        </div>
+        <div id="pm-gen-out" style="display:none;margin-bottom:10px;font-family:monospace;font-size:13px;padding:8px 10px;border:1px dashed var(--bdr);border-radius:8px;-webkit-user-select:all;user-select:all"></div>
+        <div id="pm-form" style="display:none;margin-bottom:12px;padding:10px;border:1px solid var(--bdr);border-radius:10px">
+          <div style="display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center;font-size:12px">
+            <label for="pm-f-site">Website</label><input class="sp-input" id="pm-f-site" placeholder="https://example.com" autocomplete="off" spellcheck="false"/>
+            <label for="pm-f-user">Username</label><input class="sp-input" id="pm-f-user" autocomplete="off" spellcheck="false"/>
+            <label for="pm-f-pass">Password</label>
+            <div style="display:flex;gap:6px"><input class="sp-input" id="pm-f-pass" type="password" autocomplete="new-password" style="flex:1"/><button class="sp-btn" id="pm-f-show" type="button">Show</button><button class="sp-btn" id="pm-f-gen" type="button">Generate</button></div>
+            <label for="pm-f-notes">Notes</label><input class="sp-input" id="pm-f-notes" autocomplete="off"/>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+            <button class="sp-btn" id="pm-f-cancel" type="button">Cancel</button>
+            <button class="sp-btn" id="pm-f-save" type="button" style="background:var(--acc);color:#fff;border-color:var(--acc)">Save</button>
+          </div>
+        </div>
+        <div id="pm-list" style="display:flex;flex-direction:column;gap:2px;max-height:420px;overflow:auto"></div>
+        <div style="display:flex;gap:8px;justify-content:space-between;margin-top:12px;flex-wrap:wrap">
+          <button class="sp-btn" id="pm-never-btn">Sites never saved…</button>
+          <div style="display:flex;gap:8px">
+            <button class="sp-btn" id="pm-change-btn">Change master password</button>
+            <button class="sp-btn danger" id="pm-reset-btn">Delete vault</button>
+          </div>
         </div>
       </div>
     </div>
@@ -3201,6 +3242,28 @@ html.theme-light .nt-card { background: #ffffff; border-color: #e2e8f0; color: #
 </div>
 
 <!-- Firebase SDK -->
+<!-- ══ PASSWORD MANAGER: master-password dialog + save offer bar ══ -->
+<div id="pm-modal" style="display:none;position:fixed;inset:0;z-index:3000;background:rgba(0,0,0,.6);align-items:center;justify-content:center">
+  <form id="pm-modal-form" autocomplete="off" style="background:var(--surf);color:var(--txt);border:1px solid var(--bdr);border-radius:14px;padding:22px;width:380px;max-width:92vw;box-shadow:0 20px 60px rgba(0,0,0,.5)">
+    <div style="font-size:16px;font-weight:700;margin-bottom:6px" id="pm-modal-title">Unlock passwords</div>
+    <div style="font-size:12px;color:var(--txtm);margin-bottom:14px;line-height:1.5" id="pm-modal-sub"></div>
+    <input class="sp-input" type="password" id="pm-modal-pw1" placeholder="Master password" style="width:100%;margin-bottom:8px" autocomplete="off"/>
+    <input class="sp-input" type="password" id="pm-modal-pw2" placeholder="Confirm master password" style="width:100%;margin-bottom:8px;display:none" autocomplete="off"/>
+    <div id="pm-modal-meter" style="height:4px;border-radius:2px;background:var(--bdr);margin-bottom:8px;display:none"><div style="height:100%;width:0;border-radius:2px;transition:width .2s"></div></div>
+    <div id="pm-modal-err" style="font-size:12px;color:var(--red,#ef4444);min-height:16px;margin-bottom:10px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="sp-btn" type="button" id="pm-modal-cancel">Cancel</button>
+      <button class="sp-btn" type="submit" id="pm-modal-ok" style="background:var(--acc);color:#fff;border-color:var(--acc)">Unlock</button>
+    </div>
+  </form>
+</div>
+<div id="pm-offer" style="display:none;position:fixed;left:0;right:0;z-index:2500;height:46px;padding:0 14px;align-items:center;gap:10px;background:var(--surf);color:var(--txt);border-bottom:1px solid var(--bdr);font-size:13px">
+  <span style="font-size:16px">🔑</span>
+  <span id="pm-offer-text" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+  <button class="sp-btn" id="pm-offer-never">Never for this site</button>
+  <button class="sp-btn" id="pm-offer-no">Not now</button>
+  <button class="sp-btn" id="pm-offer-yes" style="background:var(--acc);color:#fff;border-color:var(--acc)">Save</button>
+</div>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
@@ -3210,7 +3273,75 @@ html.theme-light .nt-card { background: #ffffff; border-color: #e2e8f0; color: #
 // We NEVER use innerHTML with untrusted data.  All user-data uses textContent.
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
-const bridge=window.novaBridge||null;
+const _rawBridge=window.novaBridge||null;
+// overlayShow/overlayHide are routed through the overlay manager below, so every
+// menu, panel and dialog shares one source of truth (see _novaOverlay).
+const bridge=_rawBridge?Object.assign({},_rawBridge,{
+  overlayShow:()=>window._novaOverlay?.manual(true),
+  overlayHide:()=>window._novaOverlay?.manual(false),
+}):null;
+
+// ── PAGE OVERLAY MANAGER ─────────────────────────────────────────────────────
+// Web pages are native BrowserViews drawn ABOVE all of this HTML, so any menu,
+// panel or dialog that overlaps the page area would open behind the page.
+// This watches the DOM; while anything floating overlaps the page, main.js takes a
+// screenshot of the page, shows it here as a stand-in and moves the real page away.
+window._novaOverlay=(function(){
+  const api={manual(){},refresh(){},debug(){return [];}};
+  if(!_rawBridge) return api;
+  let viewRects=[];            // where main.js has put the page(s), in CSS px
+  let sent=false;              // what we last told main.js
+  let manualFlag=false, manualAt=0, queued=false;
+  // Bars that are meant to sit above the page and push it down instead
+  const SKIP_ID=/toast|banner|notify|tooltip|snaps|^findbar$|^pm-offer$|^split-divider$|^startup-check$/i;
+  const CANDIDATES='.panel,#dotsmenu,#tabctx,#siteinfo,#sugg,#tabsearch,[role="dialog"],[role="menu"],[role="listbox"],body > *,#app > *';
+  const STRUCTURAL='#tabbar,#navbar,#ph,#nt,#app';
+  const overlaps=r=>viewRects.some(v=>r.right>v.x+2&&r.left<v.x+v.width-2&&r.bottom>v.y+2&&r.top<v.y+v.height-2);
+  function isOpen(el){
+    if(!el.isConnected||SKIP_ID.test(el.id||'')) return false;
+    if(el.matches(STRUCTURAL)||el.querySelector(STRUCTURAL)) return false; // containers of the browser chrome itself
+    const cs=getComputedStyle(el);
+    if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)<0.05||cs.pointerEvents==='none') return false;
+    if(cs.position!=='fixed'&&cs.position!=='absolute') return false;
+    const r=el.getBoundingClientRect();
+    return r.width>=4&&r.height>=4&&overlaps(r);
+  }
+  const detect=()=>viewRects.length?[...document.querySelectorAll(CANDIDATES)].filter(isOpen):[];
+  function sync(){
+    queued=false;
+    const open=detect();
+    // A manual "show" with nothing actually on screen for a while is stale
+    if(manualFlag&&!open.length&&Date.now()-manualAt>1500) manualFlag=false;
+    const want=open.length>0||manualFlag;
+    if(want&&!sent){ sent=true; _rawBridge.overlayShow(); }
+    else if(!want&&sent){ sent=false; _rawBridge.overlayHide(); }
+  }
+  // setTimeout, not requestAnimationFrame: rAF never fires while the window isn't painting
+  const schedule=()=>{ if(!queued){ queued=true; setTimeout(sync,0); } };
+  new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']});
+  window.addEventListener('resize',schedule);
+  // Re-assert while open: older code may call novaBridge.overlayHide() directly
+  setInterval(()=>{ if(sent) _rawBridge.overlayShow(); else if(manualFlag) schedule(); },700);
+  _rawBridge.onViewBounds?.(rects=>{ viewRects=Array.isArray(rects)?rects:[]; schedule(); });
+  // Screenshot(s) of the page shown in place of the real page while it is moved away
+  let snapBox=null;
+  _rawBridge.onPageSnapshot?.(shots=>{
+    if(!snapBox){ snapBox=document.createElement('div'); snapBox.id='nova-page-snaps';
+      snapBox.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:50';
+      // Inside #app (its own stacking layer): above the page placeholder, below panels/menus (z 600+).
+      // Appending it to <body> put it on top of the whole UI, hiding the panel it was meant to sit under.
+      (document.getElementById('app')||document.body).appendChild(snapBox); }
+    snapBox.textContent='';
+    (shots||[]).forEach(s=>{ const img=document.createElement('img'); img.src=s.dataUrl; img.alt='';
+      img.style.cssText=`position:fixed;left:${s.bounds.x}px;top:${s.bounds.y}px;width:${s.bounds.width}px;height:${s.bounds.height}px;object-fit:fill`;
+      snapBox.appendChild(img); });
+  });
+  api.manual=on=>{ manualFlag=!!on; if(on) manualAt=Date.now(); schedule(); };
+  api.refresh=schedule;
+  api.debug=()=>detect().map(e=>e.id||e.className||e.tagName);
+  api.state=()=>({sent,manualFlag,viewRects});
+  return api;
+})();
 if(bridge)console.log('[Nova] Bridge OK');else console.warn('[Nova] No bridge');
 
 // ── Firebase ──────────────────────────────────────────────────────────────────
@@ -3407,7 +3538,7 @@ function addTab(url='nova://newtab',isPrivate=false){
   tabs.push({id,url,title:isNT?'New Tab':url,faviconUrl:null,loading:false,
     canGoBack:false,canGoForward:false,zoom:100,isPrivate:priv,
     pinned:false,muted:false,group:'',audible:false,readerMode:false});
-  if(bridge&&!isNT)bridge.tabCreated({tabId:id,url});
+  if(bridge&&!isNT)bridge.tabCreated({tabId:id,url,isPrivate:priv});
   selectTab(id);
 }
 
@@ -3439,9 +3570,10 @@ function selectTab(id){
   activeId=id;
   const t=curTab();
   const isNT=!t||t.url==='nova://newtab';
-  bridge?.tabSelected({tabId:id,url:t?.url});
-  document.getElementById('nt')?.classList.toggle('hide',!isNT);
-  document.getElementById('ph')?.classList.toggle('show',!isNT);
+  bridge?.tabSelected({tabId:id,url:t?.url,isPrivate:!!t?.isPrivate});
+  const _holdNT = isNT || !!t?._awaitReveal; // new page not painted yet → keep the NTP visible
+  document.getElementById('nt')?.classList.toggle('hide',!_holdNT);
+  document.getElementById('ph')?.classList.toggle('show',!_holdNT);
   if(!isNT){const _pht2=document.getElementById('phtitle');if(_pht2)_pht2.textContent=t.title||t.url; { const _g=document.getElementById('phurl'); if(_g) _g.textContent=t.url; }}
   const ui=document.getElementById('urlinput');
   ui.value=isNT?'':t.url; ui.placeholder=isNT?`Search with ${engine} or enter URL…`:t.url;
@@ -3464,7 +3596,7 @@ function navTo(url){
   t.url=url; t.title=isNT?'New Tab':url; t.readerMode=false;
   if(isNT){
     // Going to new tab: show NTP, tell main to hide BrowserView
-    if(bridge)bridge.navigate({tabId:t.id,url:'nova://newtab'});
+    if(bridge)bridge.navigate({tabId:t.id,url:'nova://newtab',isPrivate:!!t.isPrivate});
     document.getElementById('nt')?.classList.remove('hide');
     document.getElementById('ph')?.classList.remove('show');
     document.getElementById('ph')?.classList.add('hide-ph');
@@ -3475,11 +3607,16 @@ function navTo(url){
     renderTabs(); return;
   }
   if(bridge){
-    if(wasNT){bridge.tabCreated({tabId:t.id,url});bridge.tabSelected({tabId:t.id,url});}
-    else bridge.navigate({tabId:t.id,url});
+    if(wasNT){bridge.tabCreated({tabId:t.id,url,isPrivate:!!t.isPrivate});bridge.tabSelected({tabId:t.id,url,isPrivate:!!t.isPrivate});}
+    else bridge.navigate({tabId:t.id,url,isPrivate:!!t.isPrivate});
   }
-  document.getElementById('nt')?.classList.add('hide');
-  document.getElementById('ph')?.classList.add('show');
+  // Like Chrome/Edge: leaving the New Tab page keeps it visible (tab shows a spinner)
+  // until the new page has content — main.js sends 'tab-revealed' then.
+  if(wasNT && bridge){ t._awaitReveal=true; }
+  else {
+    document.getElementById('nt')?.classList.add('hide');
+    document.getElementById('ph')?.classList.add('show');
+  }
   const _phu=document.getElementById('phurl');if(_phu)_phu.textContent=url;
   const _pht=document.getElementById('phtitle');if(_pht)_pht.textContent=url;
   const _ui1=document.getElementById('urlinput');if(_ui1)_ui1.value=url;
@@ -3745,7 +3882,7 @@ function togglePanel(pid,bid){
                   + (bkShown ? (document.getElementById('bkbar')?.offsetHeight||0) : 0);
         // extraTop = how far the panel extends BELOW the chrome
         const extraTop = Math.max(0, Math.round(r.bottom) - chrH + 8);
-        bridge.resizeView({extraTop});
+        window._novaOverlay?.refresh(); // (was: push the page below the panel)
       }
     }, 80);
   }
@@ -3970,9 +4107,9 @@ function _suggPushView(show,boxEl){
   if(show&&boxEl){
     // Push the BrowserView below the suggestions dropdown
     const rect=boxEl.getBoundingClientRect();
-    bridge.resizeView({extraTop:Math.max(0,Math.round(rect.bottom)-88+10)});
+    window._novaOverlay?.refresh(); // overlay manager hides the page under the dropdown
   }else{
-    if(!openPanel&&!findOpen)bridge.resizeView({extraTop:0});
+    window._novaOverlay?.refresh();
   }
 }
 function _renderSuggRows(rows,box){
@@ -4520,7 +4657,7 @@ document.getElementById('dotsbtn').addEventListener('click',e=>{
       const mr=menu.getBoundingClientRect();
       if(bridge){
         const chrH=(document.getElementById('tabbar')?.offsetHeight||40)+(document.getElementById('navbar')?.offsetHeight||44);
-        bridge.resizeView({extraTop: Math.max(0, Math.round(mr.bottom) - chrH + 8)});
+        window._novaOverlay?.refresh(); // (was: push the page below the menu)
       }
     }, 80);
   }
@@ -4619,29 +4756,16 @@ document.addEventListener('click',e=>{
 });
 
 // Global keyboard shortcuts
+// NOTE: all tab/window/page shortcuts live in the single capture-phase handler
+// further down ("Navigation", "Tabs", ...). Only shortcuts not handled there go here,
+// otherwise toggles (Ctrl+D, Ctrl+H, Ctrl+J…) fire twice and cancel out.
 document.addEventListener('keydown',e=>{
   const ctrl=e.ctrlKey||e.metaKey;
-  if(ctrl&&!e.shiftKey&&e.key==='t'){e.preventDefault();addTab();}
-  if(ctrl&&!e.shiftKey&&e.key==='n'){e.preventDefault();bridge?.newWindow({isPrivate:false});}
-  if(ctrl&&e.shiftKey&&e.key==='N'){e.preventDefault();bridge?.newWindow({isPrivate:true});}
-  if(ctrl&&e.key==='w'){e.preventDefault();removeTab(activeId);}
-  if(ctrl&&e.key==='l'){e.preventDefault();focusOmni();}
-  if(ctrl&&e.key==='r'){e.preventDefault();reloadActive();}
-  if(ctrl&&e.key==='f'){e.preventDefault();openFind();}
-  if(ctrl&&e.key==='d'){e.preventDefault();toggleBk();}
-  if(ctrl&&e.key===','){e.preventDefault();if(settingsOpen)closeSettings();else openSettings();}
-  if(ctrl&&e.key==='h'){e.preventDefault();togglePanel('histpanel','histbtn');}
-  if(ctrl&&e.key==='j'){e.preventDefault();togglePanel('dlpanel','dlbtn');}
-  if(ctrl&&e.key==='e'){e.preventDefault();togglePanel('extpanel','extbtn');}
-  if(ctrl&&e.key==='u'){e.preventDefault();toggleRdrMode();}
-  if(ctrl&&e.shiftKey&&e.key==='B'){e.preventDefault();document.getElementById('dm-bkbar')?.click();}
+  if(ctrl&&!e.shiftKey&&e.key==='e'){e.preventDefault();togglePanel('extpanel','extbtn');}
   if(e.key==='Escape'){
     if(settingsOpen){closeSettings();return;}
-    closePanels();closeSiteInfo();if(findOpen)closeFind();
+    closeSiteInfo();
   }
-  if(ctrl&&e.key>='1'&&e.key<='9'){e.preventDefault();const i=parseInt(e.key)-1;if(tabs[i])selectTab(tabs[i].id);}
-  if(ctrl&&!e.shiftKey&&e.key==='Tab'){e.preventDefault();const i=tabs.findIndex(t=>t.id===activeId);selectTab(tabs[(i+1)%tabs.length].id);}
-  if(ctrl&&e.shiftKey&&e.key==='Tab'){e.preventDefault();const i=tabs.findIndex(t=>t.id===activeId);selectTab(tabs[(i-1+tabs.length)%tabs.length].id);}
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -4683,6 +4807,7 @@ if(bridge){
 
   openSettings=function(section){
     settingsOpen=true;
+    bridge?.overlayShow(); // Settings is full-page — the BrowserView must move below it
     const pg=document.getElementById('settings-page');
     pg.classList.add('show');
     // Sync state → controls
@@ -4699,6 +4824,7 @@ if(bridge){
   closeSettings=function(){
     settingsOpen=false;
     document.getElementById('settings-page')?.classList.remove('show');
+    bridge?.overlayHide();
   };
 
   spNavTo=function(id){
@@ -5058,15 +5184,7 @@ Note: This imports bookmarks stored in your ${browser} profile.`);
     alert('HTML bookmark import: coming soon in a future update.');
   });
 
-  // Passwords section — show count
-  (function(){
-    const countEl = document.getElementById('sp-pw-count');
-    if(countEl) countEl.textContent = 'Passwords are managed securely by your Nova Account.';
-    document.getElementById('sp-view-passwords-btn')?.addEventListener('click', ()=>{
-      navTo('https://passwords.google.com');
-      closeSettings();
-    });
-  })();
+  // Passwords section: see PASSWORD MANAGER block at the end of this script
 
   // Languages
   // ── Full UI translation system ─────────────────────────────────────────
@@ -5213,6 +5331,14 @@ Note: This imports bookmarks stored in your ${browser} profile.`);
     else if(tabs.length===0){ addTab('nova://newtab',isPrivate); }
   });
 
+  bridge.onTabRevealed?.(({tabId})=>{
+    const t=tabs.find(x=>x.id===tabId); if(!t) return;
+    const was=t._awaitReveal; t._awaitReveal=false;
+    if(was && tabId===activeId && t.url!=='nova://newtab'){
+      document.getElementById('nt')?.classList.add('hide');
+      document.getElementById('ph')?.classList.add('show');
+    }
+  });
   bridge.onTabNavigated(({tabId,url,title})=>{
     const t=tabs.find(x=>x.id===tabId);if(!t)return;
     t.url=url; t.title=title||url;
@@ -5263,6 +5389,8 @@ Note: This imports bookmarks stored in your ${browser} profile.`);
   });
   bridge.onKeyboardShortcut(({action,tabId,url,title})=>{
     if(action==='new-tab')addTab();
+    // Error page "Go Back" with no earlier page → show the New Tab page in that tab
+    if(action==='go-newtab'){ if(tabId!=null && tabId!==activeId && tabs.some(x=>x.id===tabId)) selectTab(tabId); navTo('nova://newtab'); }
     if(action==='new-private-tab')addTab('nova://newtab',true);
     if(action==='new-window')bridge.newWindow({isPrivate:false});
     if(action==='close-tab')removeTab(activeId);
@@ -5504,24 +5632,14 @@ document.getElementById('ps-done').addEventListener('click',async()=>{
   window.novaConfirm = (msg, origin)           => _novaRunDialog('confirm', String(msg||''), '',    origin||'Nova Browser');
   window.novaPrompt  = (msg, def='', origin)   => _novaRunDialog('prompt',  String(msg||''), def||'', origin||'Nova Browser');
 
-  // ── Intercept BrowserView dialog events via IPC ───────────────────────────
-  // main.js will forward dialog events; we listen here
-  if(window.novaBridge){
-    novaBridge.onDialog && novaBridge.onDialog(({type, origin, msg, defaultVal, dialogId}) => {
-      openDlg(origin, msg, type, defaultVal).then(result => {
-        novaBridge.dialogResponse && novaBridge.dialogResponse({dialogId, result});
-      });
-    });
-  }
+  // BrowserView dialogs are handled once, in the "PAGE DIALOG" block further down
+  // (a second onDialog listener here used to show every page dialog twice).
 })();
 
 
 // ── Fullscreen support ────────────────────────────────────────────────────────
 if(bridge){
-  bridge.onFullscreenChange(({active})=>{
-    document.getElementById('app')?.classList.toggle('fs-active', active);
-    if(!active) sendChromeHeight();
-  });
+  // Fullscreen change is handled once in the FULLSCREEN block (notify bar + chrome height)
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -6099,7 +6217,7 @@ if (memorySaverOn) {
 // ════════════════════════════════════════════════════════════════════════════
 // AUTO-UPDATER  — checks Updater.json on every launch
 // ════════════════════════════════════════════════════════════════════════════
-const NOVA_CURRENT_VERSION = '1.1.0';
+let NOVA_CURRENT_VERSION = '1.1.0'; // overwritten by onInit with package.json version — must not be const
 const UPDATER_URL = 'https://raw.githubusercontent.com/Gabrieldevgit/Nova-browser/main/Updater.json';
 
 var _updateInfo = null;
@@ -6558,9 +6676,9 @@ document.addEventListener('keydown', e => {
   const key   = e.key;
 
   // ── Navigation ────────────────────────────────────────────────────────────
-  if(key==='F5' || (ctrl && key==='r'))         { e.preventDefault(); reloadActive(); return; }
-  if(ctrl && shift && key==='r')                { e.preventDefault(); const t=curTab(); if(t&&bridge) bridge.reloadHard({tabId:t.id}); return; }
-  if(key==='F5' && ctrl)                        { e.preventDefault(); const t=curTab(); if(t&&bridge) bridge.reloadHard({tabId:t.id}); return; }
+  // (Ctrl+F5 / Shift+F5 hard refresh are handled by the shortcuts block near the end)
+  if((key==='F5' && !ctrl && !shift) || (ctrl && !shift && key==='r')) { e.preventDefault(); reloadActive(); return; }
+  if(ctrl && shift && key==='R')                { e.preventDefault(); const t=curTab(); if(t&&bridge) bridge.reloadHard({tabId:t.id}); return; }
   if(key==='Escape')                            { closePanels(); if(findOpen) closeFind(); bridge?.overlayHide(); }
   // Only go back if address bar is NOT focused
   const _activeEl = document.activeElement;
@@ -6590,10 +6708,11 @@ document.addEventListener('keydown', e => {
   }
 
   // ── Tabs ──────────────────────────────────────────────────────────────────
+  // With Shift held, e.key is uppercase ('T', 'N', …)
+  if(ctrl && shift && key==='T') { e.preventDefault(); reopenLastTab(); return; }
   if(ctrl && key==='t')     { e.preventDefault(); addTab(); return; }
   if(ctrl && key==='w')     { e.preventDefault(); const t=curTab(); if(t) removeTab(t.id); return; }
-  if(ctrl && shift && key==='t') { e.preventDefault(); reopenLastTab(); return; }
-  if(ctrl && key==='Tab' || (ctrl && key==='PageDown')) {
+  if(ctrl && !shift && key==='Tab' || (ctrl && key==='PageDown')) {
     e.preventDefault();
     const idx=tabs.findIndex(t=>t.id===activeId);
     const next=tabs[(idx+1)%tabs.length];
@@ -6618,25 +6737,23 @@ document.addEventListener('keydown', e => {
 
   // ── Windows ───────────────────────────────────────────────────────────────
   if(ctrl && key==='n')          { e.preventDefault(); bridge?.newWindow({isPrivate:false}); return; }
-  if(ctrl && shift && key==='n') { e.preventDefault(); bridge?.newWindow({isPrivate:true}); return; }
-  if(ctrl && shift && key==='p') { e.preventDefault(); bridge?.newWindow({isPrivate:true}); return; }
+  if(ctrl && shift && key==='N') { e.preventDefault(); bridge?.newWindow({isPrivate:true}); return; }
+  if(ctrl && shift && key==='P') { e.preventDefault(); bridge?.newWindow({isPrivate:true}); return; }
 
   // ── Page tools ────────────────────────────────────────────────────────────
   if(ctrl && key==='f' || key==='F3') { e.preventDefault(); openFind(); return; }
   if(shift && key==='F3')             { e.preventDefault(); /* find prev — handled in find bar */ return; }
   if(ctrl && key==='d')               { e.preventDefault(); toggleBk(); return; }
   if(ctrl && shift && key==='d')      { e.preventDefault(); toggleBk(); return; } // save all tabs future
-  if(ctrl && key==='p')               { e.preventDefault(); bridge?.printPage({tabId:activeId}); return; }
+  // Ctrl+P (print), Ctrl+Shift+U (read aloud) and Ctrl+Shift+S (capture) have their own handlers
   if(ctrl && key==='s')               { e.preventDefault(); bridge?.savePage({tabId:activeId}); return; }
   if(ctrl && key==='u')               { e.preventDefault(); document.getElementById('dm-reader')?.click(); return; }
-  if(ctrl && shift && key==='u')      { e.preventDefault(); toggleReadAloud(); return; }
-  if(ctrl && shift && key==='s')      { e.preventDefault(); bridge?.screenshot({tabId:activeId}); return; }
-  if(ctrl && shift && key==='i' || key==='F12') { e.preventDefault(); bridge?.openDevTools({tabId:activeId}); return; }
-  if(ctrl && shift && key==='j')      { e.preventDefault(); closePanels(); togglePanel('dlpanel','dlbtn'); return; }
+  if(ctrl && shift && key==='I' || key==='F12') { e.preventDefault(); bridge?.openDevTools({tabId:activeId}); return; }
+  if(ctrl && shift && key==='J')      { e.preventDefault(); closePanels(); togglePanel('dlpanel','dlbtn'); return; }
   if(ctrl && key==='h')               { e.preventDefault(); closePanels(); togglePanel('histpanel','histbtn'); return; }
   if(ctrl && key==='j')               { e.preventDefault(); closePanels(); togglePanel('dlpanel','dlbtn'); return; }
-  if(ctrl && shift && key==='o')      { e.preventDefault(); closePanels(); togglePanel('histpanel','histbtn'); return; }
-  if(ctrl && shift && key==='b')      { e.preventDefault(); document.getElementById('dm-bkbar')?.click(); return; }
+  if(ctrl && shift && key==='O')      { e.preventDefault(); closePanels(); togglePanel('histpanel','histbtn'); return; }
+  if(ctrl && shift && key==='B')      { e.preventDefault(); document.getElementById('dm-bkbar')?.click(); return; }
   if(ctrl && key===',')               { e.preventDefault(); openSettings(); return; }
   if(ctrl && shift && key==='Delete') { e.preventDefault(); bridge?.clearHistory(); return; }
 
@@ -6669,8 +6786,8 @@ document.addEventListener('keydown', e => {
   }
 
   // ── F keys ────────────────────────────────────────────────────────────────
-  if(key==='F11')  { e.preventDefault(); bridge?.toggleFullscreen(); return; }
-  if(key==='F1')   { e.preventDefault(); navTo('https://github.com/Gabrieldevgit/Nova-browser'); return; }
+  // F11 is handled by the FULLSCREEN block (handling it here too toggled it twice)
+  if(key==='F1')  { e.preventDefault(); navTo('https://github.com/Gabrieldevgit/Nova-browser'); return; }
   if(key==='F2')   { /* future: rename tab */ return; }
 }, true); // capture phase so Electron doesn't eat the events
 
@@ -6680,7 +6797,9 @@ document.addEventListener('keydown', e => {
 // ════════════════════════════════════════════════════════════════════════════
 if(bridge){
   bridge.onDialog(async ({ id, type, msg, defaultVal, origin, isBeforeUnload }) => {
-    _dlgIsBeforeUnload = !!isBeforeUnload;
+    // (_dlgIsBeforeUnload lives inside the dialog IIFE; assigning it here threw a
+    //  ReferenceError and no page dialog was ever shown. "Leave site?" is now a
+    //  native dialog in main.js, so nothing needs to be set here.)
     let result;
     if(type === 'alert') {
       await novaAlert(msg, origin || 'This page');
@@ -6851,7 +6970,8 @@ async function vpnConnect() {
   for (let i = 0; i < proxies.length; i++) {
     _vpnProxyIdx = i;
     try {
-      const result = await bridge?.vpnConnect({ proxy: proxies[i], country: _vpnCountry.id });
+      // fallbacks: if this proxy dies later, main.js switches to the next one by itself
+      const result = await bridge?.vpnConnect({ proxy: proxies[i], country: _vpnCountry.id, fallbacks: proxies.slice(i + 1) });
       if (result?.ok) {
         connected = true;
         break;
@@ -6921,10 +7041,18 @@ document.addEventListener('keydown', e => {
 });
 // Sync VPN state from main process (handles reconnect on restart)
 if(bridge){
-  bridge.onVpnStateChanged(({ active, country }) => {
+  bridge.onVpnStateChanged(({ active, country, error, switched }) => {
     _vpnActive = active;
     if(active && country) _vpnCountry = VPN_SERVERS.find(s => s.id === country) || _vpnCountry;
     _vpnUpdateUI();
+    // The proxy died mid-session: main.js already fell back to a direct connection
+    // and reloaded the failed tabs — just tell the user what happened.
+    if(!active && error){
+      const ipEl = document.getElementById('vpn-ip-display');
+      if(ipEl && _vpnRealIP) ipEl.textContent = 'Real IP: ' + _vpnRealIP;
+      novaAlert('⚠️ VPN disconnected\n\n' + error + '\n\nFree public proxies go offline often. Try another country, or reconnect later.', 'Nova VPN');
+    }
+    if(active && switched) console.log('[Nova VPN] Switched to a backup proxy for', country);
   });
   // Restore any existing VPN state on load
   bridge.vpnGetState?.().then(state => {
@@ -7240,6 +7368,13 @@ document.getElementById('sp-https-only')?.addEventListener('change', async e => 
 // ════════════════════════════════════════════════════════════════════════════
 // GLOBAL PRIVACY CONTROL (Sec-GPC header)
 // ════════════════════════════════════════════════════════════════════════════
+(function _restoreGPC(){
+  if(localStorage.getItem('novaGPC')==='0'){
+    const el = document.getElementById('sp-gpc');
+    if(el) el.checked = false;
+    bridge?.setGPC?.({ enabled:false });
+  }
+})();
 document.getElementById('sp-gpc')?.addEventListener('change', e => {
   try{ localStorage.setItem('novaGPC', e.target.checked?'1':'0'); }catch(err){}
   // Notify main.js to add/remove the Sec-GPC header
@@ -7415,19 +7550,8 @@ var _aiHistory = []; // {role, content}
 var _aiTyping  = false;
 
 // ── API Key storage ─────────────────────────────────────────────────────────
-function getAIKey(provider) {
-  try { return localStorage.getItem('novaAIKey_' + provider) || ''; } catch(e) { return ''; }
-}
-function saveAIKey(provider) {
-  const inp = document.getElementById('ai-key-' + provider);
-  if (!inp) return;
-  const val = inp.value.trim();
-  try {
-    if (val) localStorage.setItem('novaAIKey_' + provider, val);
-    else localStorage.removeItem('novaAIKey_' + provider);
-    novaAlert(val ? '✅ API key saved for ' + provider : 'Key removed for ' + provider, 'AI Settings');
-  } catch(e) {}
-}
+// getAIKey / saveAIKey are defined once, further down (encrypted via safeStorage).
+// getAIKey is async — always `await` it.
 function clearAllAIKeys() {
   novaConfirm('Remove all stored AI keys?', 'AI Settings').then(ok => {
     if (!ok) return;
@@ -7447,19 +7571,19 @@ async function testAIKey(provider) {
     novaAlert('✅ Key works!\n\n' + result.slice(0, 200), provider + ' Test');
     if (btn) btn.textContent = '✅';
   } catch(e) {
-    novaAlert('❌ Error: ' + e.message, provider + ' Test');
+    novaAlert('❌ Error: ' + _aiErrMsg(e), provider + ' Test');
     if (btn) btn.textContent = '❌';
   }
   if (btn) setTimeout(() => btn.textContent = 'Test', 3000);
 }
 
 // Restore saved API keys to input fields
-function _restoreAIKeyInputs() {
-  ['anthropic','openai','google','groq','openrouter','together'].forEach(p => {
-    const k = getAIKey(p);
+async function _restoreAIKeyInputs() {
+  for (const p of ['anthropic','openai','google','groq','openrouter','together']) {
+    const k = await getAIKey(p);
     const inp = document.getElementById('ai-key-' + p);
     if (inp && k) inp.value = k;
-  });
+  }
 }
 
 // ── Open/Close AI Panel ─────────────────────────────────────────────────────
@@ -7508,23 +7632,102 @@ function _aiClearContext() {
 }
 
 // ── Provider routing ─────────────────────────────────────────────────────────
+// ── AI helpers ───────────────────────────────────────────────────────────────
+// Errors meaning "this model is gone / unavailable" → try the next model instead
+const _AI_MODEL_GONE = /decommission|deprecat|not found|does not exist|no longer (supported|available)|model_not_found|invalid model|unknown model|not a valid model|is not available|unsupported model/i;
+
+// Puter and some SDKs throw plain objects or strings — never show "undefined"
+function _aiErrMsg(e) {
+  if (!e) return 'Unknown error';
+  if (typeof e === 'string') return e;
+  const m = e.message || e.error?.message || (typeof e.error === 'string' ? e.error : '') || e.msg || e.statusText;
+  if (m) return String(m);
+  try { const s = JSON.stringify(e); return s && s !== '{}' ? s : String(e); } catch { return String(e); }
+}
+async function _aiHttpError(r) {
+  const body = await r.json().catch(() => ({}));
+  const err = new Error(body?.error?.message || body?.message || (typeof body?.error === 'string' ? body.error : '') || ('HTTP ' + r.status));
+  err.status = r.status;
+  return err;
+}
+// Leading/inline 'system' messages → system prompt; merge consecutive same-role turns
+function _aiNormalize(messages) {
+  let system = ''; const turns = [];
+  for (const m of messages) {
+    const content = String(m.content ?? '');
+    if (m.role === 'system') { system += (system ? '\n\n' : '') + content; continue; }
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    const last = turns[turns.length - 1];
+    if (last && last.role === role) last.content += '\n\n' + content; else turns.push({ role, content });
+  }
+  if (turns[0]?.role === 'assistant') turns.unshift({ role: 'user', content: '(continuing)' });
+  return { system, turns };
+}
+// Ask the provider which models exist right now (cached per session)
+const _aiModelCache = {};
+async function _aiListModels(cacheKey, url, headers, pick) {
+  if (_aiModelCache[cacheKey]) return _aiModelCache[cacheKey];
+  try {
+    const r = await fetch(url, { headers });
+    if (!r.ok) return [];
+    const ids = pick(await r.json()) || [];
+    if (ids.length) _aiModelCache[cacheKey] = ids;
+    return ids;
+  } catch { return []; }
+}
+// Preferred models the provider still offers first, then other offered models
+function _aiOrderModels(preferred, available, max = 5) {
+  if (!available.length) return preferred.slice(0, max);
+  const avail = new Set(available);
+  const ordered = [...preferred.filter(m => avail.has(m)), ...available.filter(m => !preferred.includes(m))];
+  return ordered.slice(0, max);
+}
+// Try models in order. Model-gone / rate-limit errors move on; any other error is
+// the real problem and is shown. If everything fails, show the most useful error.
+async function _aiTryModels(models, call) {
+  let best = null;
+  for (const model of models) {
+    try { return await call(model); }
+    catch (e) {
+      if (e.status === 401 || e.status === 403) throw e;
+      const gone = _AI_MODEL_GONE.test(e.message) || e.status === 404;
+      if (!best || (_AI_MODEL_GONE.test(best.message) && !gone)) best = e;
+      if (!gone && e.status !== 429 && e.status !== 413) throw e;
+    }
+  }
+  throw best || new Error('No AI model is currently available from this provider.');
+}
+async function _aiOpenAICompatible({ url, key, models, messages, extraHeaders = {} }) {
+  return _aiTryModels(models, async model => {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key, ...extraHeaders },
+      body: JSON.stringify({ model, messages, max_tokens: 2048, temperature: 0.7 }),
+    });
+    if (!r.ok) throw await _aiHttpError(r);
+    const d = await r.json();
+    return d.choices?.[0]?.message?.content || '';
+  });
+}
+
 async function _aiCallProvider(provider, messages) {
   switch(provider) {
-    case 'groq-free': return await _aiGroq(messages);
-    case 'puter-claude': return await _aiPuter(messages, 'claude-3-5-sonnet');
-    case 'puter-gpt4o': return await _aiPuter(messages, 'gpt-4o');
-    case 'anthropic':   return await _aiAnthropic(messages);
-    case 'openai':      return await _aiOpenAI(messages);
-    case 'google':      return await _aiGoogle(messages);
-    case 'openrouter':  return await _aiOpenRouter(messages);
-    default:            return await _aiGroq(messages);
+    case 'groq-free':     return await _aiGroq(messages);
+    case 'together-free':
+    case 'together':      return await _aiTogether(messages);
+    case 'puter-claude':  return await _aiPuter(messages, 'claude-sonnet-4');
+    case 'puter-gpt4o':   return await _aiPuter(messages, 'gpt-4o');
+    case 'anthropic':     return await _aiAnthropic(messages);
+    case 'openai':        return await _aiOpenAI(messages);
+    case 'google':        return await _aiGoogle(messages);
+    case 'openrouter':    return await _aiOpenRouter(messages);
+    default:              return await _aiGroq(messages);
   }
 }
 
-// ── Groq (free, no key needed) ───────────────────────────────────────────────
+// ── Groq (free API key) ──────────────────────────────────────────────────────
 async function _aiGroq(messages) {
   const key = await getAIKey('groq');
-  // Groq requires a real API key — get yours free at console.groq.com
   if (!key) {
     throw new Error(
       'Groq requires a free API key.\n\n' +
@@ -7533,144 +7736,142 @@ async function _aiGroq(messages) {
       'Then add it in Settings → AI Assistant → Groq API Key.'
     );
   }
-  const GROQ_MODELS = ['llama-3.3-70b-versatile','llama3-70b-8192','mixtral-8x7b-32768'];
-  let lastErr;
-  for (const model of GROQ_MODELS) {
-    try {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
-        body: JSON.stringify({ model, messages, max_tokens: 2048, temperature: 0.7 })
-      });
-      if (!r.ok) {
-        const e = await r.json().catch(()=>({}));
-        const msg = e?.error?.message || 'HTTP ' + r.status;
-        if (r.status === 401) throw new Error('Invalid Groq API key. Check Settings → AI Assistant.');
-        throw new Error(msg);
-      }
-      const d = await r.json();
-      return d.choices?.[0]?.message?.content || '';
-    } catch(e) { lastErr = e; if (e.message.includes('Invalid') || e.message.includes('key')) throw e; }
+  // Groq retires models regularly (mixtral-8x7b, llama3-70b-8192…), so pick from
+  // the models it lists today instead of a hard-coded list.
+  const available = await _aiListModels('groq', 'https://api.groq.com/openai/v1/models',
+    { 'Authorization': 'Bearer ' + key },
+    d => (d.data || []).filter(m => m.active !== false).map(m => m.id)
+      .filter(id => !/whisper|tts|guard|playai|orpheus|compound|distil/i.test(id)));
+  const models = _aiOrderModels(
+    ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'], available);
+  try {
+    return await _aiOpenAICompatible({ url: 'https://api.groq.com/openai/v1/chat/completions', key, models, messages });
+  } catch (e) {
+    if (e.status === 401) throw new Error('Invalid Groq API key. Check Settings → AI Assistant.');
+    throw e;
   }
-  throw lastErr || new Error('Groq: all models failed');
 }
 
-// ── Puter.js (free Claude / GPT-4o) ─────────────────────────────────────────
+// ── Puter.js (free Claude / GPT with a puter.com account) ────────────────────
 async function _aiPuter(messages, model) {
-  // Puter.js requires a puter.com account session — if not logged in returns "Forbidden"
-  // We handle this gracefully and provide clear instructions
   if (!window.puter) {
     await new Promise((res, rej) => {
       const s = document.createElement('script');
       s.src = 'https://js.puter.com/v2/';
-      s.onload = res; s.onerror = rej;
+      s.onload = res; s.onerror = () => rej(new Error('Could not load Puter.js (network blocked?)'));
       document.head.appendChild(s);
     });
   }
-
-  // Check if puter is actually authenticated
-  try {
+  const forbidden = msg => /forbidden|unauthori[sz]ed|not logged|sign ?in|login/i.test(msg);
+  const ask = async opts => {
     const lastMsg = messages[messages.length - 1];
-    const response = await puter.ai.chat(lastMsg.content, { model });
-    // "Forbidden" = not logged in to puter.com
-    if (response === 'Forbidden' || (typeof response === 'string' && response.startsWith('Forbidden'))) {
-      throw new Error('PUTER_FORBIDDEN');
+    const response = await puter.ai.chat(lastMsg.content, opts);
+    if (typeof response === 'string') {
+      if (response.startsWith('Forbidden')) throw new Error('Forbidden');
+      return response;
     }
-    if (typeof response === 'string') return response;
-    // Handle streaming response object
-    if (response && typeof response === 'object') {
-      if (response.message?.content) return response.message.content;
-      if (response.text) return response.text;
-      if (response.toString && response.toString() !== '[object Object]') return response.toString();
+    if (response?.message?.content) {
+      const c = response.message.content;
+      return Array.isArray(c) ? c.map(p => p.text || '').join('') : String(c);
     }
-    return String(response || '');
-  } catch(e) {
-    if (e.message === 'PUTER_FORBIDDEN' || (e.message && e.message.includes('Forbidden'))) {
+    if (response?.text) return response.text;
+    if (response?.error) throw response;
+    return String(response ?? '');
+  };
+  try {
+    try { return await ask({ model }); }
+    catch (e) {
+      // Model renamed/retired on Puter → let Puter choose its default model
+      if (_AI_MODEL_GONE.test(_aiErrMsg(e))) return await ask({});
+      throw e;
+    }
+  } catch (e) {
+    const msg = _aiErrMsg(e);
+    if (forbidden(msg)) {
       throw new Error(
         'Puter.js requires a free puter.com account.\n\n' +
         'To use Puter AI:\n' +
         '1. Go to puter.com and create a free account\n' +
         '2. Stay logged in on puter.com in any tab\n' +
         '3. Come back to Nova and try again\n\n' +
-        'Alternatively, use Groq (free, no account needed) or add your own API key.'
+        'Alternatively, use Groq (free API key) or add your own API key.'
       );
     }
-    throw e;
+    throw new Error('Puter AI error: ' + msg);
   }
 }
 
 // ── Anthropic ────────────────────────────────────────────────────────────────
 async function _aiAnthropic(messages) {
-  const key = getAIKey('anthropic');
+  const key = await getAIKey('anthropic');
   if (!key) throw new Error('No Anthropic API key. Go to Settings → AI Assistant to add one.');
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type':'application/json', 'x-api-key':key,
-               'anthropic-version':'2023-06-01' },
-    body: JSON.stringify({ model:'claude-sonnet-4-5', max_tokens:2048,
-      messages: messages.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })) })
+  const { system, turns } = _aiNormalize(messages);
+  return _aiTryModels(['claude-sonnet-5-5', 'claude-sonnet-4-5'], async model => {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type':'application/json', 'x-api-key':key,
+                 'anthropic-version':'2023-06-01',
+                 'anthropic-dangerous-direct-browser-access':'true' }, // required for CORS from a browser context
+      body: JSON.stringify({ model, max_tokens: 2048, ...(system ? { system } : {}), messages: turns })
+    });
+    if (!r.ok) throw await _aiHttpError(r);
+    const d = await r.json();
+    return (d.content || []).filter(b => b.type === 'text').map(b => b.text).join('') || '';
   });
-  if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e?.error?.message || 'HTTP '+r.status); }
-  const d = await r.json();
-  return d.content?.[0]?.text || '';
 }
 
 // ── OpenAI ───────────────────────────────────────────────────────────────────
 async function _aiOpenAI(messages) {
-  const key = getAIKey('openai');
+  const key = await getAIKey('openai');
   if (!key) throw new Error('No OpenAI API key. Go to Settings → AI Assistant to add one.');
-  const r = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+key },
-    body: JSON.stringify({ model:'gpt-4.1', messages, max_tokens:2048 })
-  });
-  if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e?.error?.message || 'HTTP '+r.status); }
-  const d = await r.json();
-  return d.choices?.[0]?.message?.content || '';
+  return _aiOpenAICompatible({ url: 'https://api.openai.com/v1/chat/completions', key,
+    models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o-mini'], messages });
 }
 
 // ── Google Gemini ─────────────────────────────────────────────────────────────
 async function _aiGoogle(messages) {
-  const key = getAIKey('google');
+  const key = await getAIKey('google');
   if (!key) throw new Error('No Google API key. Go to Settings → AI Assistant to add one.');
-  const contents = messages.map(m => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }]
-  }));
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`, {
-    method: 'POST', headers: { 'Content-Type':'application/json' },
-    body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: 2048 } })
+  const { system, turns } = _aiNormalize(messages);
+  const contents = turns.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  const available = await _aiListModels('google',
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=200`, {},
+    d => (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => m.name.replace(/^models\//, '')).filter(id => /gemini/i.test(id) && !/embedding|tts|image|live|vision/i.test(id)));
+  const models = _aiOrderModels(['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'], available);
+  return _aiTryModels(models, async model => {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST', headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        generationConfig: { maxOutputTokens: 2048 } })
+    });
+    if (!r.ok) throw await _aiHttpError(r);
+    const d = await r.json();
+    return (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
   });
-  if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e?.error?.message || 'HTTP '+r.status); }
-  const d = await r.json();
-  return d.candidates?.[0]?.content?.parts?.[0]?.text || '';
 }
 
-// ── Together AI (Free tier) ──────────────────────────────────────────────────────
+// ── Together AI ───────────────────────────────────────────────────────────────
 async function _aiTogether(messages) {
-  const key = getAIKey('together');
+  const key = await getAIKey('together');
   if (!key) throw new Error('Together AI needs a free API key.\n\nGet yours at together.ai (no credit card).\nSettings → AI Assistant → Together AI key.');
-  const r = await fetch('https://api.together.xyz/v1/chat/completions', {
-    method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
-    body:JSON.stringify({model:'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free',messages,max_tokens:2048})
-  });
-  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e?.error?.message||'HTTP '+r.status);}
-  const d=await r.json();
-  return d.choices?.[0]?.message?.content||'';
+  const available = await _aiListModels('together', 'https://api.together.xyz/v1/models',
+    { 'Authorization': 'Bearer ' + key },
+    d => (Array.isArray(d) ? d : (d.data || [])).filter(m => !m.type || m.type === 'chat').map(m => m.id)
+      .sort((a, b) => (/free/i.test(b) ? 1 : 0) - (/free/i.test(a) ? 1 : 0)));
+  const models = _aiOrderModels(['meta-llama/Llama-3.3-70B-Instruct-Turbo-Free', 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo'], available);
+  return _aiOpenAICompatible({ url: 'https://api.together.xyz/v1/chat/completions', key, models, messages });
 }
+
 // ── OpenRouter ────────────────────────────────────────────────────────────────
 async function _aiOpenRouter(messages) {
-  const key = getAIKey('openrouter');
+  const key = await getAIKey('openrouter');
   if (!key) throw new Error('No OpenRouter API key. Go to Settings → AI Assistant to add one.');
-  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+key,
-               'HTTP-Referer':'nova-browser', 'X-Title':'Nova Browser' },
-    body: JSON.stringify({ model:'anthropic/claude-3.5-sonnet', messages, max_tokens:2048 })
-  });
-  if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e?.error?.message || 'HTTP '+r.status); }
-  const d = await r.json();
-  return d.choices?.[0]?.message?.content || '';
+  // openrouter/auto routes to a currently available model, so it never goes stale
+  return _aiOpenAICompatible({ url: 'https://openrouter.ai/api/v1/chat/completions', key,
+    models: ['openrouter/auto', 'anthropic/claude-sonnet-4.5'], messages,
+    extraHeaders: { 'HTTP-Referer': 'https://github.com/Gabrieldevgit/Nova-browser', 'X-Title': 'Nova Browser' } });
 }
 
 // ── Send message ──────────────────────────────────────────────────────────────
@@ -7731,7 +7932,7 @@ async function aiSend() {
 
   } catch(e) {
     thinkEl.className = 'ai-msg error';
-    thinkEl.textContent = '❌ ' + e.message;
+    thinkEl.textContent = '❌ ' + _aiErrMsg(e);
   }
   _aiTyping = false;
   document.getElementById('ai-send-btn').disabled = false;
@@ -7969,7 +8170,7 @@ async function _aiSendRaw(prompt) {
   } catch(e) {
     if (thinkWrap) {
       const m = thinkWrap.querySelector('.ai-msg');
-      if (m) { m.className = 'ai-msg error'; m.textContent = '❌ ' + e.message; }
+      if (m) { m.className = 'ai-msg error'; m.textContent = '❌ ' + _aiErrMsg(e); }
     }
   }
   _aiTyping = false;
@@ -8040,7 +8241,7 @@ window.aiSend = async function() {
   } catch(e) {
     if (thinkWrap) {
       const m = thinkWrap.querySelector('.ai-msg');
-      if (m) { m.className = 'ai-msg error'; m.textContent = '❌ ' + e.message; }
+      if (m) { m.className = 'ai-msg error'; m.textContent = '❌ ' + _aiErrMsg(e); }
     }
   }
   _aiTyping = false;
@@ -8123,6 +8324,7 @@ document.getElementById('sp-default-zoom')?.addEventListener('change', e => {
   const on = localStorage.getItem('novaShowImages') !== '0';
   const el = document.getElementById('sp-show-images');
   if(el) el.checked = on;
+  if(!on) bridge?.setImageBlocking?.({ block: true }); // re-apply saved setting on startup
 })();
 document.getElementById('sp-show-images')?.addEventListener('change', async e => {
   try{ localStorage.setItem('novaShowImages', e.target.checked ? '1' : '0'); }catch(e){}
@@ -8142,6 +8344,7 @@ document.getElementById('sp-show-images')?.addEventListener('change', async e =>
   const on = localStorage.getItem('novaJavaScript') !== '0';
   const el = document.getElementById('sp-javascript');
   if(el) el.checked = on;
+  if(!on) bridge?.setJavaScript?.({ enabled: false }); // re-apply saved setting on startup
 })();
 document.getElementById('sp-javascript')?.addEventListener('change', e => {
   try{ localStorage.setItem('novaJavaScript', e.target.checked ? '1' : '0'); }catch(e){}
@@ -8296,11 +8499,11 @@ function toggleCaretBrowsing() {
 function findNext() {
   const q = document.getElementById('findinput')?.value || '';
   if (!q && !findOpen) { openFind(); return; }
-  bridge?.findInPage?.({ query: q, findNext: true, forward: true });
+  if (q) bridge?.findInPage?.({ tabId: activeId, text: q, findNext: true, forward: true });
 }
 function findPrev() {
   const q = document.getElementById('findinput')?.value || '';
-  bridge?.findInPage?.({ query: q, findNext: true, forward: false });
+  if (q) bridge?.findInPage?.({ tabId: activeId, text: q, findNext: true, forward: false });
 }
 
 // ── Ctrl+F5 — Hard refresh (bypass cache) ────────────────────────────────────
@@ -8480,7 +8683,7 @@ window.showTabCtx = function(tabId, x, y) {
       await bridge.clearCrashSession?.();
       // Restore each tab
       for (const t of session.tabs) {
-        if (t.url && !t.url.startsWith('devtools:')) addTab(t.url, t.title);
+        if (t.url && !t.url.startsWith('devtools:')) addTab(t.url); // 2nd arg is isPrivate, not title
       }
     });
     document.getElementById('crash-dismiss-btn')?.addEventListener('click', async () => {
@@ -8775,4 +8978,253 @@ requestAnimationFrame(()=>updateAcctUI());
 // Measure chrome after layout settles
 requestAnimationFrame(()=>requestAnimationFrame(sendChromeHeight));
 console.log('[Nova] v1.0.0 ready');
+
+// ════════════════════════════════════════════════════════════════════════════
+// PASSWORD MANAGER — UI side. Never holds the vault key; passwords are only
+// fetched from main.js one at a time when the user reveals or copies them.
+// ════════════════════════════════════════════════════════════════════════════
+(function novaPasswordManager(){
+  if(!bridge?.pmStatus) return;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let st = { exists:false, unlocked:false, count:0 };
+  let items = [], breach = {};
+
+  // ── Master password dialog ──────────────────────────────────────────────
+  function strength(pw){
+    let pool = 0;
+    if(/[a-z]/.test(pw)) pool += 26; if(/[A-Z]/.test(pw)) pool += 26;
+    if(/[0-9]/.test(pw)) pool += 10; if(/[^a-zA-Z0-9]/.test(pw)) pool += 33;
+    const bits = pw.length * Math.log2(Math.max(pool, 1));
+    return Math.min(1, bits / 90); // ~90 bits ≈ "very strong"
+  }
+  let _modalResolve = null;
+  function askMaster({ title, sub, confirm=false, okLabel='Unlock', run }){
+    return new Promise(resolve => {
+      const m = $('pm-modal'), p1 = $('pm-modal-pw1'), p2 = $('pm-modal-pw2'), err = $('pm-modal-err'), meter = $('pm-modal-meter');
+      $('pm-modal-title').textContent = title; $('pm-modal-sub').textContent = sub || '';
+      $('pm-modal-ok').textContent = okLabel; $('pm-modal-ok').disabled = false;
+      p1.value = ''; p2.value = ''; err.textContent = '';
+      p2.style.display = meter.style.display = confirm ? '' : 'none';
+      p1.placeholder = confirm ? 'New master password (10+ characters)' : 'Master password';
+      p1.oninput = () => { if(!confirm) return; const s = strength(p1.value), bar = meter.firstElementChild;
+        bar.style.width = (s*100)+'%'; bar.style.background = s < .45 ? '#ef4444' : s < .7 ? '#f59e0b' : '#22c55e'; };
+      p1.oninput();
+      m.style.display = 'flex';
+      if(!settingsOpen) bridge.overlayShow();
+      setTimeout(() => p1.focus(), 30);
+      const close = (v) => {
+        m.style.display = 'none'; p1.value = p2.value = '';
+        if(!settingsOpen) bridge.overlayHide();
+        _modalResolve = null; resolve(v);
+      };
+      _modalResolve = close;
+      $('pm-modal-form').onsubmit = async (e) => {
+        e.preventDefault();
+        if(confirm){
+          if(p1.value.length < 10){ err.textContent = 'Use at least 10 characters — a passphrase of 4+ random words is ideal.'; return; }
+          if(p1.value !== p2.value){ err.textContent = "The passwords don't match."; return; }
+        }
+        $('pm-modal-ok').disabled = true; err.textContent = confirm ? 'Securing vault…' : 'Unlocking…';
+        const r = await run(p1.value).catch(e => ({ ok:false, error:e.message }));
+        $('pm-modal-ok').disabled = false;
+        if(r?.ok) return close(true);
+        err.textContent = r?.retryIn ? `Too many attempts. Try again in ${r.retryIn}s.` : (r?.error || 'Failed');
+        p1.select();
+      };
+      $('pm-modal-cancel').onclick = () => close(false);
+    });
+  }
+  document.addEventListener('keydown', e => { if(e.key === 'Escape' && _modalResolve) _modalResolve(false); });
+
+  async function ensureUnlocked(reason){
+    st = await bridge.pmStatus();
+    if(st.unlocked) return true;
+    if(!st.exists) return setupVault();
+    return askMaster({ title:'Unlock Nova Passwords', sub: reason || 'Enter your master password.', run: pw => bridge.pmUnlock({ master: pw }) });
+  }
+  function setupVault(){
+    return askMaster({ title:'Create your password vault', confirm:true, okLabel:'Create vault',
+      sub:"Choose a master password. It encrypts everything and is never stored — if you forget it, your saved passwords can't be recovered.",
+      run: pw => bridge.pmSetup({ master: pw }) });
+  }
+
+  // ── Settings page ───────────────────────────────────────────────────────
+  function renderStatus(){
+    const desc = $('sp-pw-count'), btn = $('pm-vault-btn'), lock = $('pm-lock-btn');
+    if(!desc) return;
+    const prot = st.kdf === 'argon2id' || (!st.exists && st.argon2Available) ? 'Argon2id' : 'scrypt';
+    if(!st.exists){ desc.textContent = 'No vault yet — create one to start saving passwords.'; btn.textContent = 'Set up'; }
+    else if(!st.unlocked){ desc.textContent = 'Locked 🔒'; btn.textContent = 'Unlock'; }
+    else { desc.textContent = `Unlocked · ${st.count} saved · ${prot} + AES-256-GCM${st.osProtected ? ' + OS keystore' : ''}`; btn.textContent = 'Refresh'; }
+    lock.style.display = st.unlocked ? '' : 'none';
+    $('pm-manager').style.display = st.unlocked ? '' : 'none';
+    if(st.settings){
+      $('sp-save-pw').checked = st.settings.offerSave;
+      $('sp-auto-signin').checked = st.settings.autoFill;
+      $('pm-autolock').value = String(st.settings.autoLockMin);
+    }
+  }
+  async function refresh(){
+    st = await bridge.pmStatus();
+    if(st.unlocked){ const r = await bridge.pmList(); items = r.ok ? r.items : []; } else { items = []; breach = {}; }
+    renderStatus(); renderList();
+  }
+  function hostOf(o){ try { return new URL(o).host; } catch { return o; } }
+  function renderList(){
+    const list = $('pm-list'); if(!list) return;
+    const q = ($('pm-search')?.value || '').toLowerCase();
+    const rows = items.filter(i => !q || i.origin.toLowerCase().includes(q) || i.username.toLowerCase().includes(q));
+    if(!rows.length){ list.innerHTML = `<div style="padding:14px;color:var(--txtm);font-size:12px;text-align:center">${items.length ? 'No matches.' : 'No saved passwords yet. They appear here when you save one after signing in, or with + Add.'}</div>`; return; }
+    list.innerHTML = rows.map(i => {
+      const b = breach[i.id];
+      const flag = b == null ? '' : b > 0 ? `<span title="Found in ${b.toLocaleString()} breaches — change it" style="color:#ef4444;font-size:11px">⚠ breached</span>` : `<span style="color:#22c55e;font-size:11px">✓</span>`;
+      return `<div class="pm-row" data-id="${esc(i.id)}" style="display:flex;align-items:center;gap:10px;padding:8px 6px;border-radius:8px">
+        <span style="width:22px;height:22px;border-radius:6px;background:rgba(129,140,248,.18);color:var(--acc);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0">${esc((hostOf(i.origin).replace(/^www\./,'')[0]||'?').toUpperCase())}</span>
+        <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis">${esc(hostOf(i.origin))} ${flag}</div>
+          <div style="font-size:12px;color:var(--txtm);overflow:hidden;text-overflow:ellipsis">${esc(i.username || '(no username)')}</div></div>
+        <span class="pm-pw" style="font-family:monospace;font-size:12px;color:var(--txtm);max-width:160px;overflow:hidden;text-overflow:ellipsis">••••••••</span>
+        <button class="sp-btn" data-act="reveal" title="Show">👁</button>
+        <button class="sp-btn" data-act="copy" title="Copy password">Copy</button>
+        <button class="sp-btn" data-act="edit" title="Edit">Edit</button>
+        <button class="sp-btn danger" data-act="del" title="Delete">✕</button></div>`;
+    }).join('');
+  }
+  let _clipTimer = null;
+  function copySecret(text){
+    navigator.clipboard.writeText(text).catch(()=>{});
+    clearTimeout(_clipTimer);
+    // Clear the clipboard after 30 s if it still holds the password
+    _clipTimer = setTimeout(() => navigator.clipboard.readText().then(t => { if(t === text) navigator.clipboard.writeText(''); }).catch(()=>{}), 30000);
+  }
+  $('pm-list')?.addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-act]'); if(!btn) return;
+    const row = btn.closest('.pm-row'), id = row.dataset.id, item = items.find(i => i.id === id);
+    const act = btn.dataset.act;
+    if(act === 'del'){
+      if(!(await novaConfirm(`Delete the saved password for ${hostOf(item.origin)} (${item.username || 'no username'})?`, 'Passwords'))) return;
+      await bridge.pmDelete({ id }); return refresh();
+    }
+    const r = await bridge.pmReveal({ id });
+    if(!r.ok){ await refresh(); return; }
+    if(act === 'reveal'){
+      const span = row.querySelector('.pm-pw');
+      if(span.dataset.shown){ span.textContent = '••••••••'; delete span.dataset.shown; }
+      else { span.textContent = r.password; span.dataset.shown = '1'; setTimeout(() => { span.textContent = '••••••••'; delete span.dataset.shown; }, 20000); }
+    } else if(act === 'copy'){ copySecret(r.password); btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1500); }
+    else if(act === 'edit'){ openForm({ ...item, password: r.password, notes: r.notes }); }
+  });
+  $('pm-search')?.addEventListener('input', renderList);
+
+  // Add / edit form
+  let _editId = null;
+  function openForm(item){
+    _editId = item?.id || null;
+    $('pm-f-site').value = item?.origin || ''; $('pm-f-user').value = item?.username || '';
+    $('pm-f-pass').value = item?.password || ''; $('pm-f-notes').value = item?.notes || '';
+    $('pm-f-pass').type = 'password'; $('pm-f-show').textContent = 'Show';
+    $('pm-form').style.display = ''; $('pm-f-site').focus();
+  }
+  const closeForm = () => { $('pm-form').style.display = 'none'; $('pm-f-pass').value = ''; _editId = null; };
+  $('pm-add-btn')?.addEventListener('click', () => openForm(null));
+  $('pm-f-cancel')?.addEventListener('click', closeForm);
+  $('pm-f-show')?.addEventListener('click', () => { const p = $('pm-f-pass'); p.type = p.type === 'password' ? 'text' : 'password'; $('pm-f-show').textContent = p.type === 'password' ? 'Show' : 'Hide'; });
+  $('pm-f-gen')?.addEventListener('click', async () => { const r = await bridge.pmGenerate({ length: 20 }); if(r.ok){ $('pm-f-pass').value = r.password; $('pm-f-pass').type = 'text'; $('pm-f-show').textContent = 'Hide'; } });
+  $('pm-f-save')?.addEventListener('click', async () => {
+    const d = { origin: $('pm-f-site').value.trim(), username: $('pm-f-user').value, password: $('pm-f-pass').value, notes: $('pm-f-notes').value };
+    const r = _editId ? await bridge.pmUpdate({ id: _editId, ...d }) : await bridge.pmAdd(d);
+    if(!r.ok) return novaAlert(r.error || 'Could not save.', 'Passwords');
+    closeForm(); refresh();
+  });
+  $('pm-gen-btn')?.addEventListener('click', async () => {
+    const r = await bridge.pmGenerate({ length: 20 }); if(!r.ok) return;
+    const out = $('pm-gen-out'); out.style.display = ''; out.textContent = r.password; copySecret(r.password);
+    out.title = 'Copied to clipboard (cleared after 30 s)';
+  });
+
+  // Vault-level buttons
+  $('pm-vault-btn')?.addEventListener('click', async () => {
+    if(!st.exists) await setupVault();
+    else if(!st.unlocked) await ensureUnlocked();
+    refresh();
+  });
+  $('pm-lock-btn')?.addEventListener('click', async () => { await bridge.pmLock(); refresh(); });
+  $('pm-change-btn')?.addEventListener('click', async () => {
+    let current = null;
+    const ok1 = await askMaster({ title:'Change master password', sub:'First, enter your current master password.', okLabel:'Next',
+      run: async pw => { current = pw; return { ok:true }; } });
+    if(!ok1) return;
+    await askMaster({ title:'Choose a new master password', confirm:true, okLabel:'Change',
+      sub:'Your saved passwords are re-protected with the new master password.',
+      run: pw => bridge.pmChangeMaster({ current, next: pw }) }).then(ok => { if(ok) novaAlert('Master password changed.', 'Passwords'); });
+    current = null;
+  });
+  $('pm-reset-btn')?.addEventListener('click', async () => {
+    if(!(await novaConfirm('Permanently delete the vault and ALL saved passwords? This cannot be undone.', 'Passwords'))) return;
+    await bridge.pmReset(); refresh();
+  });
+  $('pm-never-btn')?.addEventListener('click', async () => {
+    const r = await bridge.pmNeverList(); if(!r.ok) return;
+    if(!r.origins.length) return novaAlert('No sites are blocked from saving passwords.', 'Passwords');
+    const pick = await novaPrompt('Sites where Nova never offers to save:\n\n' + r.origins.join('\n') + '\n\nType a site to allow it again:', '', 'Passwords');
+    if(pick){ const o = r.origins.find(x => x.includes(pick.trim().toLowerCase())); if(o) await bridge.pmNeverRemove({ origin: o }); }
+  });
+  $('pm-breach-btn')?.addEventListener('click', async () => {
+    if(!(await ensureUnlocked('Unlock to check your saved passwords.'))) return;
+    const desc = $('pm-breach-desc'), old = desc.textContent;
+    desc.textContent = 'Checking…';
+    const r = await bridge.pmBreachCheck();
+    breach = {}; let bad = 0, failed = 0;
+    (r.results || []).forEach(x => { if(x.error) failed++; else { breach[x.id] = x.count; if(x.count > 0) bad++; } });
+    desc.textContent = r.ok ? `${bad} of ${r.results.length} saved passwords appear in known breaches${failed ? ` (${failed} could not be checked)` : ''}.` : old;
+    await refresh();
+  });
+  // Settings toggles → main
+  $('sp-save-pw')?.addEventListener('change', e => bridge.pmSettings({ offerSave: e.target.checked }));
+  $('sp-auto-signin')?.addEventListener('change', e => bridge.pmSettings({ autoFill: e.target.checked }));
+  $('pm-autolock')?.addEventListener('change', e => bridge.pmSettings({ autoLockMin: parseInt(e.target.value, 10) }));
+
+  bridge.onPmState(s => { st = s; refresh(); });
+  // A page asked to unlock (from the in-page picker)
+  bridge.onPmUnlockRequest(() => ensureUnlocked('Unlock to fill your saved password on this page.').then(refresh));
+
+  // ── "Save password?" bar under the toolbar ──────────────────────────────
+  const offers = [];
+  let current = null;
+  function chromeBottom(){
+    let b = 0;
+    ['tabbar','navbar','bkbar'].forEach(id => { const el = $(id); if(el && el.offsetHeight) b = Math.max(b, el.getBoundingClientRect().bottom); });
+    return Math.round(b);
+  }
+  function showNextOffer(){
+    if(current || !offers.length) return;
+    current = offers.shift();
+    const bar = $('pm-offer');
+    $('pm-offer-text').innerHTML = `${current.update ? 'Update' : 'Save'} password for <b>${esc(current.username || '(no username)')}</b> on <b>${esc(hostOf(current.origin))}</b>?`;
+    $('pm-offer-yes').textContent = current.update ? 'Update' : 'Save';
+    bar.style.top = chromeBottom() + 'px'; bar.style.display = 'flex';
+    bridge.panelOpen?.({ height: 46 }); // push the page down so the bar is visible
+  }
+  function closeOffer(){
+    $('pm-offer').style.display = 'none'; current = null;
+    bridge.panelClose?.();
+    setTimeout(showNextOffer, 100);
+  }
+  async function respond(action){
+    const o = current; if(!o) return;
+    if(action === 'save' && !(await ensureUnlocked(`Unlock to save your password for ${hostOf(o.origin)}.`))) return;
+    const r = await bridge.pmOfferRespond({ id: o.id, action });
+    if(!r.ok && r.error) novaAlert(r.error, 'Passwords');
+    closeOffer(); refresh();
+  }
+  bridge.onPmOfferSave(o => {
+    if(offers.some(x => x.origin === o.origin && x.username === o.username) || (current && current.origin === o.origin && current.username === o.username)) return;
+    offers.push(o); showNextOffer();
+  });
+  $('pm-offer-yes')?.addEventListener('click', () => respond('save'));
+  $('pm-offer-no')?.addEventListener('click', () => respond('dismiss'));
+  $('pm-offer-never')?.addEventListener('click', () => respond('never'));
+
+  refresh();
+})();
 </script></body></html>

@@ -15,7 +15,6 @@
     "appId": "com.novateam.novabrowser",
     "productName": "Nova Browser",
     "copyright": "Copyright © 2026 Developpement Team Studios",
-    
     "directories": {
       "output": "dist",
       "buildResources": "build-assets"
@@ -23,6 +22,9 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-page.js",
+      "password-vault.js",
+      "index.html",
       "src/**/*",
       "nova-adblocker/**/*",
       "node_modules/**/*",
@@ -37,17 +39,19 @@
       }
     ],
     "win": {
-      
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
-        
       ],
       "icon": "build-assets/icon.ico",
       "verifyUpdateCodeSignature": false,
@@ -75,7 +79,10 @@
       "category": "public.app-category.utilities"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "icon": "build-assets/icon.png",
       "category": "Network"
     },
@@ -89,5 +96,8 @@
     "name": "Developpement Team Studios",
     "email": "gabethan1316@gmail.com"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "hash-wasm": "4.13.0"
+  }
 }

@@ -28,7 +28,6 @@ contextBridge.exposeInMainWorld('novaBridge', {
   screenshot:          d => ipcRenderer.send('screenshot',          d),
   readerMode:          d => ipcRenderer.send('reader-mode',         d),
   pictureInPicture:    d => ipcRenderer.send('picture-in-picture',  d),
-  printPage:           d => ipcRenderer.send('print-page',          d),
   savePage:            d => ipcRenderer.send('save-page',           d),
   executeScript:       d => ipcRenderer.invoke('execute-script',    d),
   openDevTools:        d => ipcRenderer.send('open-devtools',       d),
@@ -81,6 +80,7 @@ contextBridge.exposeInMainWorld('novaBridge', {
   setDoh:              d => ipcRenderer.invoke('set-doh',             d),
   getDoh:              () => ipcRenderer.invoke('get-doh'),
   setHttpsOnly:        d => ipcRenderer.invoke('set-https-only',      d),
+  setGPC:              d => ipcRenderer.send('set-gpc',             d),
   getHttpsOnly:        () => ipcRenderer.invoke('get-https-only'),
   // Developer tools
   setThrottle:         d => ipcRenderer.invoke('set-throttle',        d),
@@ -104,6 +104,9 @@ contextBridge.exposeInMainWorld('novaBridge', {
   // Overlay (hides BrowserView when dialogs/modals open)
   overlayShow:         () => ipcRenderer.send('overlay-show'),
   overlayHide:         () => ipcRenderer.send('overlay-hide'),
+  onViewBounds:        cb => ipcRenderer.on('view-bounds',           (e,d)=>cb(d)),
+  onPageSnapshot:      cb => ipcRenderer.on('page-snapshot',         (e,d)=>cb(d)),
+  onTabRevealed:       cb => ipcRenderer.on('tab-revealed',          (e,d)=>cb(d)),
   // VPN
   vpnConnect:          d => ipcRenderer.invoke('vpn-connect',         d),
   vpnDisconnect:       () => ipcRenderer.invoke('vpn-disconnect'),
@@ -121,6 +124,28 @@ contextBridge.exposeInMainWorld('novaBridge', {
   suspendTab:          d => ipcRenderer.send('suspend-tab',         d),
   wakeTab:             d => ipcRenderer.send('wake-tab',            d),
 
+  // ── Password manager (secrets stay in the main process) ─────────────────
+  pmStatus:            () => ipcRenderer.invoke('pm-status'),
+  pmSetup:             d  => ipcRenderer.invoke('pm-setup',          d),
+  pmUnlock:            d  => ipcRenderer.invoke('pm-unlock',         d),
+  pmLock:              () => ipcRenderer.invoke('pm-lock'),
+  pmList:              () => ipcRenderer.invoke('pm-list'),
+  pmReveal:            d  => ipcRenderer.invoke('pm-reveal',         d),
+  pmAdd:               d  => ipcRenderer.invoke('pm-add',            d),
+  pmUpdate:            d  => ipcRenderer.invoke('pm-update',         d),
+  pmDelete:            d  => ipcRenderer.invoke('pm-delete',         d),
+  pmChangeMaster:      d  => ipcRenderer.invoke('pm-change-master',  d),
+  pmGenerate:          d  => ipcRenderer.invoke('pm-generate',       d),
+  pmReset:             () => ipcRenderer.invoke('pm-reset'),
+  pmSettings:          d  => ipcRenderer.invoke('pm-settings',       d),
+  pmOfferRespond:      d  => ipcRenderer.invoke('pm-offer-respond',  d),
+  pmNeverList:         () => ipcRenderer.invoke('pm-never-list'),
+  pmNeverRemove:       d  => ipcRenderer.invoke('pm-never-remove',   d),
+  pmBreachCheck:       () => ipcRenderer.invoke('pm-breach-check'),
+  onPmState:           cb => ipcRenderer.on('pm-state',              (e,d)=>cb(d)),
+  onPmOfferSave:       cb => ipcRenderer.on('pm-offer-save',         (e,d)=>cb(d)),
+  onPmUnlockRequest:   cb => ipcRenderer.on('pm-unlock-request',     (e,d)=>cb(d)),
+
   // ── Listeners ─────────────────────────────────────────────────────────────
   onInit:              cb => ipcRenderer.on('init',                  (e,d)=>cb(d)),
   onTabNavigated:      cb => ipcRenderer.on('tab-navigated',         (e,d)=>cb(d)),
@@ -134,6 +159,7 @@ contextBridge.exposeInMainWorld('novaBridge', {
   onHistoryUpdated:    cb => ipcRenderer.on('history-updated',       (e,d)=>cb(d)),
   onBookmarksUpdated:  cb => ipcRenderer.on('bookmarks-updated',     (e,d)=>cb(d)),
   onDownloadStarted:   cb => ipcRenderer.on('download-started',      (e,d)=>cb(d)),
+  onDownloadStart:     cb => ipcRenderer.on('download-started',      (e,d)=>cb(d)),
   onDownloadProgress:  cb => ipcRenderer.on('download-progress',     (e,d)=>cb(d)),
   onDownloadComplete:  cb => ipcRenderer.on('download-complete',     (e,d)=>cb(d)),
   onFindResult:        cb => ipcRenderer.on('find-result',           (e,d)=>cb(d)),
