@@ -14,6 +14,15 @@ if (location.protocol === 'http:' && location.hostname === 'localhost') {
 }
 
 contextBridge.exposeInMainWorld('novaBridge', {
+  // ── Nova account sign-in (Supabase OAuth window) ──────────────────────────
+  oauthWindow:         url => ipcRenderer.invoke('oauth-window', url),
+  // ── Live sessions + page overlay ──────────────────────────────────────────
+  liveCapture:         on => ipcRenderer.send('live-capture', !!on),
+  onLivePointer:       cb => ipcRenderer.on('live-pointer', (_, d) => cb(d)),
+  pageOverlay:         (tabId, msg) => ipcRenderer.send('page-overlay', { tabId, msg }),
+  // ── AI browser control ────────────────────────────────────────────────────
+  agentSnapshot:       tabId => ipcRenderer.invoke('agent-snapshot', { tabId }),
+  agentAct:            (tabId, action) => ipcRenderer.invoke('agent-act', { tabId, action }),
   // ── Tabs ──────────────────────────────────────────────────────────────────
   tabCreated:          d => ipcRenderer.send('tab-created',         d),
   tabSelected:         d => ipcRenderer.send('tab-selected',        d),
@@ -34,6 +43,10 @@ contextBridge.exposeInMainWorld('novaBridge', {
   setPopupVisible:     visible => ipcRenderer.send('popup-visible', { visible }),
   popupFrameReady:     revision => ipcRenderer.send('popup-frame-ready', { revision }),
   onPopupFrame:        cb => ipcRenderer.on('popup-frame', (_e, data) => cb(data)),
+  onPopupDetached:     cb => ipcRenderer.on('popup-detached', (_e, data) => cb(data)),
+  popupPrewarm:        () => ipcRenderer.send('popup-prewarm'),
+  onPageArea:          cb => ipcRenderer.on('page-area', (_e, data) => cb(data)),
+  setPageInsets:       d  => ipcRenderer.send('page-insets', d),
   onClosePopups:       cb => ipcRenderer.on('close-browser-popups', () => cb()),
   setChromeHeight:     d  => ipcRenderer.send('set-chrome-height',  d),
   detachTab:           d  => ipcRenderer.send('detach-tab',         d),
@@ -170,6 +183,7 @@ contextBridge.exposeInMainWorld('novaBridge', {
   onTabLoadError:      cb => ipcRenderer.on('tab-load-error',        (e,d)=>cb(d)),
   onNavState:          cb => ipcRenderer.on('nav-state',             (e,d)=>cb(d)),
   onKeyboardShortcut:  cb => ipcRenderer.on('keyboard-shortcut',     (e,d)=>cb(d)),
+  onForwardKey:        cb => ipcRenderer.on('forward-key',           (e,d)=>cb(d)),
   onHistoryUpdated:    cb => ipcRenderer.on('history-updated',       (e,d)=>cb(d)),
   onBookmarksUpdated:  cb => ipcRenderer.on('bookmarks-updated',     (e,d)=>cb(d)),
   onDownloadStarted:   cb => ipcRenderer.on('download-started',      (e,d)=>cb(d)),

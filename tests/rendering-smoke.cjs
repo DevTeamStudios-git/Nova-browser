@@ -55,10 +55,12 @@ app.whenReady().then(async () => {
     console.log('LIVE PASS: Puter accepted the loopback origin and opened its sign-in window at ' + new URL(popup.webContents.getURL()).hostname);
     popup.destroy();
     popup = null;
-    win.webContents.once('did-create-window', child => { popup = child; });
     await win.webContents.executeJavaScript('showAuthModal();signInGoogle();void 0');
-    await until(() => popup && !popup.isDestroyed() && popup.webContents.getURL().startsWith('https:'));
-    console.log('LIVE PASS: Firebase SDK opened its Google sign-in window at ' + new URL(popup.webContents.getURL()).hostname);
+    await until(() => {
+      popup = BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Sign in to Nova' || /supabase\.co|accounts\.google/.test(w.webContents.getURL()));
+      return popup && popup.webContents.getURL().startsWith('https:');
+    });
+    console.log('LIVE PASS: Supabase opened its Google sign-in window at ' + new URL(popup.webContents.getURL()).hostname);
     await delay(1500);
     if (!popup.isDestroyed()) {
       const text = await popup.webContents.executeJavaScript('document.body?.innerText || ""');
@@ -177,7 +179,7 @@ app.whenReady().then(async () => {
   assert.equal(win.getBrowserViews().length, 0, 'closing the AI sidebar must not uncover Settings');
   fs.writeFileSync(path.join(output, 'settings.png'), (await win.webContents.capturePage()).toPNG());
   await win.webContents.executeJavaScript('closeSettings();openAI()');
-  await until(() => win.getBrowserViews().includes(view) && view.getBounds().width === win.getContentSize()[0] - 360);
+  await until(() => win.getBrowserViews().includes(view) && view.getBounds().width === win.getContentSize()[0] - 380);
   assert.equal(ctx._overlayOpen, false);
 
   const originalFetch = net.fetch;
@@ -254,7 +256,8 @@ app.whenReady().then(async () => {
 
   const beforeOverlay = view.getBounds();
   send('overlay-show');
-  assert.equal(win.getBrowserViews().length, 0);
+  // Dimmed dialogs first paint a copy of the page, then detach it
+  await until(() => win.getBrowserViews().length === 0);
   assert.deepEqual(view.getBounds(), beforeOverlay, 'overlay must not resize the document');
   api.showView(ctx, ctx.activeViewId);
   assert.equal(win.getBrowserViews().length, 0, 'tab selection must respect overlays');
@@ -278,7 +281,7 @@ app.whenReady().then(async () => {
   assert.equal(right.x + right.width, win.getContentSize()[0] - 380);
   send('overlay-show');
   send('split-divider-drag', { ratio: 0.7 });
-  assert.equal(win.getBrowserViews().length, 0);
+  await until(() => win.getBrowserViews().length === 0);
   send('overlay-hide');
   assert.equal(win.getBrowserViews().length, 2);
   send('split-close');
@@ -324,13 +327,22 @@ app.whenReady().then(async () => {
   assert.equal((await api.readLegacyPreferences()).novaMigrationProbe, 'preserved');
   legacyWindow.destroy();
 
-  await win.webContents.executeJavaScript(`window.testOriginalAuth = auth;window.testOriginalFirebase = window.firebase;
-    window.firebase = {auth:{GoogleAuthProvider:class {addScope(){} setCustomParameters(){}}}};
-    auth = {signInWithPopup:async () => {window.testGooglePopupUsed = true;return {additionalUserInfo:{isNewUser:false}};}};
+  // Google sign-in goes through Supabase PKCE in a separate window; mock the network part.
+  assert.equal(await win.webContents.executeJavaScript('typeof window.supabase?.createClient === "function" && !!window.NovaCloud?.client'), true,
+    'Supabase client loads from the UI server');
+  await win.webContents.executeJavaScript(`window.testOriginalGoogle = NovaCloud.signInGoogle;
+    NovaCloud.signInGoogle = async () => { window.testGooglePopupUsed = true; };
     signInGoogle();`);
   await until(() => win.webContents.executeJavaScript('window.testGooglePopupUsed === true'));
-  await win.webContents.executeJavaScript("auth = window.testOriginalAuth;window.firebase = window.testOriginalFirebase;void 0");
-  console.log('PASS: usable sign-in origin, legacy preference migration, Firebase SDK popup routing, six UI languages and persisted language in a new window');
+  await win.webContents.executeJavaScript('NovaCloud.signInGoogle = window.testOriginalGoogle;void 0');
+  assert.equal(await win.webContents.executeJavaScript("novaBridge.oauthWindow('https://evil.example/auth/v1/authorize?x=1')"), null,
+    "only Nova's Supabase project may open the OAuth window");
+  // Live and Agent load; Agent mode stays hidden until enabled in Settings.
+  assert.equal(await win.webContents.executeJavaScript('!!window.NovaLive && !!window.NovaAgent && !!document.getElementById("livebtn")'), true);
+  assert.equal(await win.webContents.executeJavaScript('document.getElementById("ai-agent-toggle").classList.contains("available")'), false,
+    'agent mode must be off by default');
+  assert.match(await win.webContents.executeJavaScript('document.documentElement.dataset.theme'), /^(light|dark)$/);
+  console.log('PASS: usable sign-in origin, legacy preference migration, Supabase sign-in routing, Live and Agent wiring, theme, six UI languages and persisted language in a new window');
   await win.webContents.executeJavaScript("navTo('nova://newtab')");
   await until(() => ctx.activeViewId === null);
   assert.equal(win.getBrowserViews().length, 0, 'new tab page must not be covered by an old web view');

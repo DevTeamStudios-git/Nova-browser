@@ -33,10 +33,26 @@ AI regression checks use synthetic keys and mocked provider responses, covering
 encrypted key save/restore, provider routing, chat submission, Puter sign-in,
 errors and timeouts. They do not make billable inference requests.
 
-Google account sign-in uses Firebase's popup SDK rather than a hand-built OAuth
-URL. The Firebase project must enable Google sign-in and authorize `localhost`
-under Authentication → Settings → Authorized domains (the bundled project already
-lists localhost). Login completion still requires the user's provider account.
+Nova accounts run on Supabase (project `Nova-browser`). The schema and row-level
+security live in `supabase/migrations/`. Sign-in offers email + password (new accounts
+confirm through the link in Supabase's email) and Google through Supabase's PKCE flow in a
+separate sign-in window. One-time setup in the Supabase dashboard:
+
+- Authentication → URL Configuration → Redirect URLs: add `http://localhost:47531/auth/callback` and `http://localhost:47531/auth/confirmed`
+- Authentication → Sign In / Providers → Google: enable it and paste a Google OAuth client ID and secret
+
+**Live** (the button left of New Window) starts or joins a shared session by a
+6-character code. Members see each other's named cursors on the same page; in
+Follow mode, guests open the host's tabs. Sessions, members and chat are stored
+in Supabase and visible only to members; presence, cursors and tab sync use a
+private Realtime channel. Only URLs, tab titles and pointer positions are shared.
+
+**AI browser control** is off by default. Settings → AI Assistant → "Let Nova AI
+control tabs" adds an Agent button to the AI panel. The model proposes a plan,
+you approve it, and it then acts in the current tab with real clicks and typing
+while its cursor is shown on the page. Stop (or Esc) halts it. It never types
+into password or payment fields, and asks again before submitting forms, buying,
+sending or deleting.
 
 The checks use the project's Chromium engine; they do not establish compatibility
 with every website or with APIs introduced in newer Chrome/Edge versions.

@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document</title>
+<style>
+:root{color-scheme:light dark;
+  --bar:#ffffff;--bar-bdr:#dadce0;--bg:#f1f3f4;--side:#f8f9fa;--txt:#1f1f1f;--txtd:#5f6368;--hover:rgba(60,64,67,.08);--on:rgba(26,115,232,.12);
+  --acc:#1a73e8;--on-acc:#fff;--field:#f1f3f4;--shadow:0 1px 3px rgba(60,64,67,.3),0 4px 8px 3px rgba(60,64,67,.15)}
+@media (prefers-color-scheme:dark){:root{
+  --bar:#35363a;--bar-bdr:#4a4c50;--bg:#202124;--side:#292a2d;--txt:#e8eaed;--txtd:#9aa0a6;--hover:rgba(232,234,237,.08);--on:rgba(138,180,248,.16);
+  --acc:#8ab4f8;--on-acc:#202124;--field:#202124;--shadow:0 2px 6px rgba(0,0,0,.5)}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font:13px 'Segoe UI',system-ui,sans-serif}
+#bar{height:52px;display:flex;align-items:center;gap:2px;padding:0 10px;background:var(--bar);border-bottom:1px solid var(--bar-bdr);user-select:none;position:relative;z-index:5}
+.grp{display:flex;align-items:center;gap:2px}
+.left{flex:1;min-width:0}.center{flex:0 0 auto}.right{flex:1;justify-content:flex-end}
+.sep{width:1px;height:22px;background:var(--bar-bdr);margin:0 8px}
+.b{height:34px;min-width:34px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--txt);display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;cursor:pointer}
+.b:hover{background:var(--hover)}.b.on{background:var(--on);color:var(--acc)}.b:disabled{opacity:.38;cursor:default;background:transparent}
+.b svg{flex-shrink:0}
+#name{font-weight:600;margin-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dirty{color:var(--txtd);margin-left:4px;display:none}#dirty.on{display:inline}
+.field{height:28px;border:1px solid transparent;border-radius:4px;background:var(--field);color:var(--txt);font:inherit;text-align:center;outline:none}
+.field:focus{border-color:var(--acc)}
+#pg{width:44px}#zoom{width:60px}
+.of{color:var(--txtd);margin:0 6px}
+#main{position:absolute;top:52px;left:0;right:0;bottom:0;display:flex}
+#side{width:0;overflow:hidden;background:var(--side);border-right:1px solid var(--bar-bdr);transition:width .16s ease;display:flex;flex-direction:column;flex-shrink:0}
+#side.open{width:240px}
+#side-tabs{display:flex;gap:4px;padding:8px}
+#side-body{flex:1;overflow:auto;padding:4px 12px 16px}
+.thumb{display:flex;flex-direction:column;align-items:center;gap:6px;margin:10px 0;cursor:pointer}
+.thumb canvas{background:#fff;box-shadow:var(--shadow);outline:2px solid transparent;outline-offset:2px;border-radius:2px;max-width:150px}
+.thumb.cur canvas{outline-color:var(--acc)}.thumb span{font-size:12px;color:var(--txtd)}.thumb.cur span{color:var(--acc);font-weight:600}
+.ol{list-style:none}.ol .ol{padding-left:14px}
+.ol a{display:block;padding:5px 8px;border-radius:6px;color:var(--txt);text-decoration:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol a:hover{background:var(--hover)}
+.empty{color:var(--txtd);padding:16px 8px;font-size:12px}
+#wrap{position:relative;flex:1;min-width:0}
+#viewerContainer{position:absolute;inset:0;overflow:auto}
+/* pdf_viewer.css loads after this sheet: these must win to centre the pages */
+#viewerContainer #viewer.pdfViewer .page{box-shadow:var(--shadow)!important;border:0!important;margin:12px auto!important}
+#editor{position:absolute;inset:0;width:100%;height:100%;border:0;outline:none;resize:none;padding:18px 22px;background:var(--bg);color:var(--txt);
+  font:14px/1.55 'Cascadia Code',Consolas,'Courier New',monospace;tab-size:4;white-space:pre;overflow:auto}
+#editor.wrap{white-space:pre-wrap;word-break:break-word}
+#status{position:absolute;right:14px;bottom:10px;font-size:11px;color:var(--txtd);background:var(--bar);border:1px solid var(--bar-bdr);border-radius:6px;padding:3px 8px;pointer-events:none}
+#msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--txtd);text-align:center;padding:30px}
+#msg.show{display:flex}#msg b{color:var(--txt);font-size:16px;font-weight:600}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);opacity:0;transition:.18s;background:var(--txt);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:13px;pointer-events:none;z-index:20}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+.pdf-only,.text-only{display:none}
+body.pdf .pdf-only{display:flex}body.text .text-only{display:flex}
+body.pdf .pdf-only.b,body.text .text-only.b{display:inline-flex}
+body.pdf #viewerContainer{display:block}body.text #editor{display:block}
+#ink-opts{display:none;align-items:center;gap:6px;margin-left:4px}#ink-opts.show{display:flex}
+.sw{width:18px;height:18px;border-radius:50%;border:2px solid var(--bar);box-shadow:0 0 0 1px var(--bar-bdr);cursor:pointer}
+.sw.on{box-shadow:0 0 0 2px var(--acc)}
+#print-root{display:none}
+@media print{
+  @page{margin:0}
+  body{background:#fff}
+  #bar,#main,#toast{display:none!important}
+  #print-root{display:block}
+  #print-root img{display:block;width:100%;page-break-after:always;break-after:page}
+  body.text #print-root{white-space:pre-wrap;font:11pt/1.5 Consolas,monospace;color:#000;padding:16mm}
+}
+</style>
+</head>
+<body>
+<div id="bar">
+  <div class="grp left">
+    <button class="b pdf-only" id="b-side" title="Pages and contents"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" style="margin-left:6px;color:var(--txtd)"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></svg>
+    <span id="name">Document</span><span id="dirty">• Edited</span>
+  </div>
+  <div class="grp center pdf-only">
+    <input class="field" id="pg" value="1" aria-label="Page number"><span class="of">/ <span id="pgs">–</span></span>
+    <div class="sep"></div>
+    <button class="b" id="b-zout" title="Zoom out (Ctrl+−)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 8h10"/></svg></button>
+    <input class="field" id="zoom" value="100%" aria-label="Zoom">
+    <button class="b" id="b-zin" title="Zoom in (Ctrl+=)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 8h10M8 3v10"/></svg></button>
+    <div class="sep"></div>
+    <button class="b" id="b-fit" title="Fit to page"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="3.5" y="1.8" width="9" height="12.4" rx="1.2"/><path d="M8 5v6M6.5 6.5L8 5l1.5 1.5M6.5 9.5L8 11l1.5-1.5" stroke-linecap="round"/></svg></button>
+    <button class="b" id="b-rot" title="Rotate (Ctrl+])"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A5.3 5.3 0 1 1 3.6 11"/><path d="M2.6 3v3.6h3.6"/></svg></button>
+    <div class="sep"></div>
+    <button class="b tool" id="t-text" data-mode="FREETEXT" title="Add text"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 3.5h7M5.5 3.5V13M9.5 7h5M12 7v6"/></svg></button>
+    <button class="b tool" id="t-ink" data-mode="INK" title="Draw"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3z"/><path d="M2 15c3-1 5 1 8 0"/></svg></button>
+    <button class="b tool" id="t-hl" data-mode="HIGHLIGHT" title="Highlight"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5l4 4-5.5 5.5H4v-4z"/><path d="M2 14.5h12" stroke-width="2"/></svg></button>
+    <button class="b tool" id="t-img" data-mode="STAMP" title="Add image"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.8" cy="6.3" r="1.2"/><path d="M2.5 12l3.8-3.8 2.7 2.7 1.8-1.8L13.5 12"/></svg></button>
+    <div id="ink-opts"></div>
+    <div class="sep"></div>
+    <button class="b" id="b-undo" title="Undo (Ctrl+Z)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3L2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H6"/></svg></button>
+    <button class="b" id="b-redo" title="Redo (Ctrl+Y)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3l3 3-3 3"/><path d="M14 6H6.5a4 4 0 0 0 0 8H10"/></svg></button>
+    <div class="sep"></div>
+    <button class="b" id="b-sum" title="Summarize with Nova AI"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h7M2 8h7M2 12h5"/><path d="M12.5 1.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Summarize</button>
+  </div>
+  <div class="grp center text-only">
+    <button class="b" id="b-wrap" title="Word wrap (Alt+Z)"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M2 8h9.5a2.25 2.25 0 0 1 0 4.5H8M9.5 11l-1.5 1.5L9.5 14M2 12.5h3.5"/></svg>Wrap</button>
+    <div class="sep"></div>
+    <button class="b" id="b-tsmall" title="Smaller text"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 8h10"/></svg></button>
+    <span id="tsize" class="of">14px</span>
+    <button class="b" id="b-tbig" title="Larger text"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 8h10M8 3v10"/></svg></button>
+    <div class="sep"></div>
+    <button class="b" id="b-tsum" title="Summarize with Nova AI"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h7M2 8h7M2 12h5"/><path d="M12.5 1.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Summarize</button>
+  </div>
+  <div class="grp right">
+    <button class="b" id="b-save" title="Save (Ctrl+S)"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 2.5h9l2 2v9h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg></button>
+    <button class="b" id="b-saveas" title="Save as (Ctrl+Shift+S)"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10"/></svg></button>
+    <button class="b" id="b-print" title="Print (Ctrl+P)"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4.5 6V2h7v4"/><rect x="2" y="6" width="12" height="5.5" rx="1"/><path d="M4.5 9.5h7v4.5h-7z"/></svg></button>
+  </div>
+</div>
+<div id="main">
+  <aside id="side" class="pdf-only">
+    <div id="side-tabs">
+      <button class="b on" id="s-thumbs" title="Thumbnails"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.8" cy="6.3" r="1.2"/><path d="M2.5 12l3.8-3.8 2.7 2.7 1.8-1.8L13.5 12"/></svg></button>
+      <button class="b" id="s-outline" title="Contents"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5 5.5h6M5 8h6M5 10.5h4"/></svg></button>
+    </div>
+    <div id="side-body"></div>
+  </aside>
+  <div id="wrap">
+    <div id="viewerContainer" class="pdf-only" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
+    <textarea id="editor" class="text-only" spellcheck="false" wrap="off" aria-label="Document text"></textarea>
+    <div id="status" class="text-only"></div>
+    <div id="msg"><b id="msg-t">Opening…</b><span id="msg-d"></span></div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="print-root"></div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const api = window.novaDoc;
+let dirty = false, info = null;
+const toast = (t, ms = 2200) => { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), ms); };
+const setDirty = on => { dirty = on; $('dirty').classList.toggle('on', on); document.title = (on ? '• ' : '') + (info?.name || 'Document'); };
+const fail = (t, d = '') => { $('msg-t').textContent = t; $('msg-d').textContent = d; $('msg').classList.add('show'); };
+// Leaving with unsaved edits: Nova shows its "Leave site?" dialog
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+async function save(as = false) {
+  const data = await getBytes();
+  const r = as ? await api.saveAs(data) : await api.save(data);
+  if (r?.ok) { setDirty(false); toast(as ? 'Saved a copy' : 'Saved'); afterSave?.(); }
+  else if (!r?.canceled) toast(r?.error || 'Could not save');
+}
+let getBytes = async () => null, afterSave = null, doPrint = () => window.print(), summarizeText = async () => '';
+$('b-save').onclick = () => save(false);
+$('b-saveas').onclick = () => save(true);
+$('b-print').onclick = () => doPrint();
+const summarize = async () => {
+  const text = (await summarizeText()).trim();
+  if (!text) { toast('This document has no text to summarize'); return; }
+  api.summarize(text);
+};
+$('b-sum').onclick = summarize; $('b-tsum').onclick = summarize;
+document.addEventListener('keydown', e => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); save(e.shiftKey); }
+  else if (ctrl && e.key.toLowerCase() === 'p') { e.preventDefault(); doPrint(); }
+});
+
+if (!api) fail('This document cannot be opened', 'Open the file again from the address bar.');
+else {
+  info = await api.open();
+  if (!info || info.error) fail('This document cannot be opened', info?.error || '');
+  else {
+    $('name').textContent = info.name; document.title = info.name;
+    if (!info.writable) { $('b-save').disabled = true; $('b-save').title = 'This file is read-only — use Save as'; }
+    try { info.kind === 'pdf' ? await openPdf(info) : openText(info); }
+    catch (err) { console.error(err); fail('This document cannot be opened', String(err?.message || err)); }
+  }
+}
+
+// ── Text documents ─────────────────────────────────────────────────────────
+function openText(doc) {
+  document.body.classList.add('text');
+  const ed = $('editor');
+  ed.value = doc.data;
+  let size = Number(localStorage.getItem('novaDocTextSize') || 14);
+  const wrapOn = () => localStorage.getItem('novaDocWrap') === '1';
+  const applyWrap = () => { ed.classList.toggle('wrap', wrapOn()); ed.setAttribute('wrap', wrapOn() ? 'soft' : 'off'); $('b-wrap').classList.toggle('on', wrapOn()); };
+  const applySize = () => { ed.style.fontSize = size + 'px'; $('tsize').textContent = size + 'px'; localStorage.setItem('novaDocTextSize', size); };
+  applyWrap(); applySize();
+  $('b-wrap').onclick = () => { localStorage.setItem('novaDocWrap', wrapOn() ? '0' : '1'); applyWrap(); };
+  $('b-tsmall').onclick = () => { size = Math.max(9, size - 1); applySize(); };
+  $('b-tbig').onclick = () => { size = Math.min(32, size + 1); applySize(); };
+  const status = () => {
+    const before = ed.value.slice(0, ed.selectionStart);
+    const line = before.split('\n').length, col = before.length - before.lastIndexOf('\n');
+    $('status').textContent = `Ln ${line}, Col ${col}  ·  ${ed.value.split('\n').length} lines`;
+  };
+  ed.addEventListener('input', () => { setDirty(true); status(); });
+  ['keyup', 'click', 'select'].forEach(ev => ed.addEventListener(ev, status));
+  ed.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); }
+    if (e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); $('b-wrap').click(); }
+  });
+  status(); ed.focus(); ed.setSelectionRange(0, 0);
+  getBytes = async () => ed.value;
+  summarizeText = async () => ed.value;
+  doPrint = () => { $('print-root').textContent = ed.value; window.print(); };
+}
+
+// ── PDF (pdf.js, Mozilla's PDF engine) ─────────────────────────────────────
+async function openPdf(doc) {
+  document.body.classList.add('pdf');
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/vendor/pdfjs/legacy/web/pdf_viewer.css'; document.head.appendChild(link);
+  const pdfjs = await import('/vendor/pdfjs/legacy/build/pdf.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/legacy/build/pdf.worker.mjs';
+  globalThis.pdfjsLib = pdfjs;
+  const V = await import('/vendor/pdfjs/legacy/web/pdf_viewer.mjs');
+  const T = pdfjs.AnnotationEditorType;
+
+  const eventBus = new V.EventBus();
+  const linkService = new V.PDFLinkService({ eventBus, externalLinkTarget: V.LinkTarget?.BLANK ?? 2 });
+  const findController = new V.PDFFindController({ eventBus, linkService });
+  const container = $('viewerContainer');
+  const viewer = new V.PDFViewer({ container, viewer: $('viewer'), eventBus, linkService, findController,
+    annotationEditorMode: T.NONE, textLayerMode: 1, removePageBorders: true,
+    annotationEditorHighlightColors: 'yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F' });
+  linkService.setViewer(viewer);
+
+  const pdf = await pdfjs.getDocument({ data: doc.data, cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true,
+    standardFontDataUrl: '/vendor/pdfjs/standard_fonts/', isEvalSupported: false }).promise;
+  viewer.setDocument(pdf); linkService.setDocument(pdf, null);
+  pdf.annotationStorage.onSetModified = () => setDirty(true);
+  $('pgs').textContent = pdf.numPages;
+
+  // Page / zoom
+  let fitMode = 'page-width';
+  eventBus.on('pagesinit', () => { viewer.currentScaleValue = 'auto'; });
+  eventBus.on('pagechanging', e => { $('pg').value = e.pageNumber; markThumb(e.pageNumber); });
+  eventBus.on('scalechanging', e => { $('zoom').value = Math.round(e.scale * 100) + '%'; });
+  $('pg').addEventListener('change', () => { const n = Math.max(1, Math.min(pdf.numPages, parseInt($('pg').value) || 1)); viewer.currentPageNumber = n; $('pg').value = n; });
+  $('pg').addEventListener('focus', () => $('pg').select());
+  const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+  const zoomBy = dir => {
+    const cur = viewer.currentScale;
+    viewer.currentScale = dir > 0 ? (STEPS.find(s => s > cur + 0.001) ?? 5) : ([...STEPS].reverse().find(s => s < cur - 0.001) ?? 0.25);
+  };
+  $('b-zin').onclick = () => zoomBy(1);
+  $('b-zout').onclick = () => zoomBy(-1);
+  $('zoom').addEventListener('focus', () => $('zoom').select());
+  $('zoom').addEventListener('change', () => { const v = parseFloat($('zoom').value); if (v > 0) viewer.currentScale = Math.max(0.1, Math.min(v / 100, 10)); else $('zoom').value = Math.round(viewer.currentScale * 100) + '%'; });
+  $('b-fit').onclick = () => { fitMode = fitMode === 'page-fit' ? 'page-width' : 'page-fit'; viewer.currentScaleValue = fitMode; $('b-fit').title = fitMode === 'page-fit' ? 'Fit to width' : 'Fit to page'; };
+  $('b-rot').onclick = () => { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; };
+  // Ctrl+wheel zooms the document (not the viewer), as in Chrome/Edge
+  container.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
+  document.addEventListener('keydown', e => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key === ']') { e.preventDefault(); $('b-rot').click(); }
+    if (ctrl && e.key === '[') { e.preventDefault(); viewer.pagesRotation = (viewer.pagesRotation + 270) % 360; }
+    if (e.target.closest?.('input,textarea,[contenteditable="true"]')) return;
+    if (e.key === 'Escape' && current !== 'NONE') setTool('NONE');
+  });
+
+  // Editing tools (pdf.js annotation editors — saved into the PDF)
+  let current = 'NONE';
+  const INK = ['#000000', '#d93025', '#1a73e8', '#188038', '#f9ab00', '#ffffff'];
+  const HL = ['#ffff98', '#53ffbc', '#80ebff', '#ffcbe6', '#ff4f5f'];
+  function renderSwatches(list, paramType) {
+    const box = $('ink-opts'); box.replaceChildren();
+    if (!list) { box.classList.remove('show'); return; }
+    const saved = localStorage.getItem('novaDocColor_' + current) || list[0];
+    list.forEach(c => {
+      const s = document.createElement('span'); s.className = 'sw' + (c === saved ? ' on' : ''); s.style.background = c; s.title = c;
+      s.onclick = () => { box.querySelectorAll('.sw').forEach(x => x.classList.remove('on')); s.classList.add('on'); localStorage.setItem('novaDocColor_' + current, c); setParam(paramType, c); };
+      box.appendChild(s);
+    });
+    box.classList.add('show');
+    setParam(paramType, saved);
+  }
+  function setParam(type, value) { if (type != null) eventBus.dispatch('switchannotationeditorparams', { source: null, type, value }); }
+  // pdf.js finalises a text box / ink drawing when focus leaves the editing layer
+  // (a real click on the toolbar does that). Do it explicitly too, so tool switches,
+  // keyboard shortcuts and Save never drop an edit in progress.
+  const commitPending = () => {
+    const a = document.activeElement;
+    if (a && a.closest?.('.annotationEditorLayer')) container.focus({ preventScroll: true });
+  };
+  function setTool(mode) {
+    commitPending();
+    current = mode;
+    try { viewer.annotationEditorMode = { mode: T[mode] }; } catch (err) { console.warn(err); }
+    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+    const P = pdfjs.AnnotationEditorParamsType;
+    if (mode === 'INK') renderSwatches(INK, P.INK_COLOR);
+    else if (mode === 'FREETEXT') renderSwatches(INK.slice(0, 5), P.FREETEXT_COLOR);
+    else if (mode === 'HIGHLIGHT') renderSwatches(HL, P.HIGHLIGHT_DEFAULT_COLOR);
+    else renderSwatches(null);
+  }
+  document.querySelectorAll('.tool').forEach(b => b.onclick = () => setTool(current === b.dataset.mode ? 'NONE' : b.dataset.mode));
+  const editAction = name => {
+    eventBus.dispatch('editingaction', { source: null, name });
+    container.focus();
+  };
+  // Undo/redo buttons and the Edited marker follow pdf.js's editing state
+  $('b-undo').disabled = $('b-redo').disabled = true;
+  eventBus.on('annotationeditorstateschanged', ({ details }) => {
+    if ('hasSomethingToUndo' in details) $('b-undo').disabled = !details.hasSomethingToUndo;
+    if ('hasSomethingToRedo' in details) $('b-redo').disabled = !details.hasSomethingToRedo;
+    if (details.hasSomethingToUndo) setDirty(true);
+  });
+  $('b-undo').onclick = () => editAction('undo');
+  $('b-redo').onclick = () => editAction('redo');
+
+  // Sidebar: thumbnails + outline
+  const side = $('side');
+  $('b-side').onclick = () => { side.classList.toggle('open'); $('b-side').classList.toggle('on', side.classList.contains('open')); if (side.classList.contains('open') && !$('side-body').childElementCount) showThumbs(); };
+  $('s-thumbs').onclick = () => { $('s-thumbs').classList.add('on'); $('s-outline').classList.remove('on'); showThumbs(); };
+  $('s-outline').onclick = () => { $('s-outline').classList.add('on'); $('s-thumbs').classList.remove('on'); showOutline(); };
+  function markThumb(n) {
+    document.querySelectorAll('.thumb').forEach(t => t.classList.toggle('cur', Number(t.dataset.n) === n));
+    document.querySelector(`.thumb[data-n="${n}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+  function showThumbs() {
+    const body = $('side-body'); body.replaceChildren();
+    const io = new IntersectionObserver(entries => entries.forEach(async en => {
+      if (!en.isIntersecting || en.target.dataset.done) return;
+      en.target.dataset.done = '1'; io.unobserve(en.target);
+      const page = await pdf.getPage(Number(en.target.dataset.n));
+      const vp = page.getViewport({ scale: 1, rotation: viewer.pagesRotation });
+      const scale = 150 / vp.width, v2 = page.getViewport({ scale: scale * 2, rotation: viewer.pagesRotation });
+      const cv = en.target.querySelector('canvas'); cv.width = v2.width; cv.height = v2.height; cv.style.width = '150px';
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: v2 }).promise;
+    }), { root: body, rootMargin: '300px' });
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const t = document.createElement('div'); t.className = 'thumb'; t.dataset.n = n;
+      const cv = document.createElement('canvas'); cv.width = 150; cv.height = 194; cv.style.width = '150px';
+      const lab = document.createElement('span'); lab.textContent = n;
+      t.append(cv, lab); t.onclick = () => { viewer.currentPageNumber = n; };
+      body.appendChild(t); io.observe(t);
+    }
+    markThumb(viewer.currentPageNumber);
+  }
+  async function showOutline() {
+    const body = $('side-body'); body.replaceChildren();
+    const outline = await pdf.getOutline();
+    if (!outline?.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'This document has no table of contents'; body.appendChild(e); return; }
+    const build = items => { const ul = document.createElement('ul'); ul.className = 'ol';
+      items.forEach(it => { const li = document.createElement('li'); const a = document.createElement('a'); a.textContent = it.title; a.title = it.title;
+        a.onclick = () => { if (it.dest) linkService.goToDestination(it.dest); else if (it.url) window.open(it.url); };
+        li.appendChild(a); if (it.items?.length) li.appendChild(build(it.items)); ul.appendChild(li); });
+      return ul; };
+    body.appendChild(build(outline));
+  }
+
+  // Save / print / summarize
+  getBytes = async () => { commitPending(); await new Promise(r => setTimeout(r, 0)); return pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : await pdf.getData(); };
+  afterSave = () => { pdf.annotationStorage.resetModified?.(); };
+  summarizeText = async () => {
+    let out = '';
+    for (let n = 1; n <= pdf.numPages && out.length < 24000; n++) {
+      const tc = await (await pdf.getPage(n)).getTextContent();
+      out += tc.items.map(i => i.str + (i.hasEOL ? '\n' : ' ')).join('') + '\n\n';
+    }
+    return out;
+  };
+  doPrint = async () => {
+    commitPending(); await new Promise(r => setTimeout(r, 0));
+    toast('Preparing to print…', 60000);
+    const root = $('print-root'); root.replaceChildren();
+    // Print what is on screen, edits included
+    const bytes = pdf.annotationStorage.size > 0 ? await pdf.saveDocument() : null;
+    const src = bytes ? await pdfjs.getDocument({ data: bytes, isEvalSupported: false, cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/pdfjs/standard_fonts/' }).promise : pdf;
+    for (let n = 1; n <= src.numPages; n++) {
+      const page = await src.getPage(n);
+      const vp = page.getViewport({ scale: 2, rotation: viewer.pagesRotation });
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp, intent: 'print', annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE }).promise;
+      const img = new Image(); img.src = cv.toDataURL('image/jpeg', 0.92); await img.decode(); root.appendChild(img);
+    }
+    toast('', 1);
+    window.print();
+    root.replaceChildren();
+  };
+  setTimeout(() => container.focus(), 50);
+}
+</script>
+</body>
+</html>

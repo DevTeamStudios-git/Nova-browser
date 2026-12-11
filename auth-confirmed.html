@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Email confirmed · Nova</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root{color-scheme:light dark;--bg:#fff;--txt:#1f1f1f;--muted:#5f6368;--acc:#1a73e8}
+  @media (prefers-color-scheme:dark){:root{--bg:#202124;--txt:#e8eaed;--muted:#9aa0a6;--acc:#8ab4f8}}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,'Segoe UI',sans-serif}
+  main{max-width:360px;padding:24px;text-align:center}
+  h1{font-size:20px;font-weight:500;margin:0 0 8px}
+  p{color:var(--muted);margin:0}
+  svg{color:var(--acc);margin-bottom:16px}
+</style>
+<main>
+  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>
+  <h1 id="t">Email confirmed</h1>
+  <p id="d">Go back to Nova and sign in with your email and password. You can close this tab.</p>
+</main>
+<script>
+  // Supabase appends error details to the URL when a link is expired or already used.
+  const q = new URLSearchParams(location.search + '&' + location.hash.slice(1));
+  if (q.get('error') || q.get('error_description')) {
+    document.getElementById('t').textContent = 'This link didn’t work';
+    document.getElementById('d').textContent = 'It may have expired or already been used. If you can’t sign in, create the account again in Nova to get a new email.';
+  }
+</script>
+</html>

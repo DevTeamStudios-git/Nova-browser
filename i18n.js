@@ -175,7 +175,6 @@ SYSTEM|SYSTÈME|SISTEMA|SYSTEM|システム|SISTEMA
 On startup|Au démarrage|Al iniciar|Beim Start|起動時|Ao iniciar
 ON STARTUP|AU DÉMARRAGE|AL INICIAR|BEIM START|起動時|AO INICIAR
 BEHAVIOUR|COMPORTEMENT|COMPORTAMIENTO|VERHALTEN|動作|COMPORTAMENTO
-
 Overall colour scheme|Palette générale|Esquema de colores|Allgemeines Farbschema|全体の配色|Esquema geral de cores
 Highlights and active states|Éléments actifs et accentués|Elementos resaltados y activos|Hervorhebungen und aktive Zustände|強調表示とアクティブ状態|Destaques e estados ativos
 How tabs are displayed|Affichage des onglets|Cómo se muestran las pestañas|Darstellung der Tabs|タブの表示方法|Como as abas são apresentadas
@@ -219,6 +218,44 @@ Configure Nova's built-in AI. Keys are stored locally on this device only — ne
 Show "Ask Nova" button and sidebar AI panel|Afficher le bouton Ask Nova et le panneau IA|Mostrar el botón Ask Nova y el panel de IA|Ask-Nova-Schaltfläche und KI-Seitenbereich anzeigen|Ask NovaボタンとAIサイドパネルを表示|Mostrar o botão Ask Nova e o painel de IA
 Which AI to use when you click "Ask Nova"|IA utilisée avec le bouton Ask Nova|IA que se usa al pulsar Ask Nova|KI für die Ask-Nova-Schaltfläche|Ask Novaで使用するAI|IA usada ao clicar em Ask Nova
 Send page title and URL with every message|Envoyer le titre et l’URL avec chaque message|Enviar título y URL de la página con cada mensaje|Seitentitel und URL mit jeder Nachricht senden|メッセージごとにページのタイトルとURLを送信|Enviar título e URL da página com cada mensagem
+Let Nova AI control tabs|Autoriser Nova AI à contrôler les onglets|Permitir que Nova AI controle las pestañas|Nova AI darf Tabs steuern|Nova AI によるタブ操作を許可|Permitir que a Nova AI controle as abas
+Saved passwords are encrypted on this device with your master password (Argon2id/scrypt + AES-256-GCM). Nova can't read them without it.|Les mots de passe enregistrés sont chiffrés sur cet appareil avec votre mot de passe principal (Argon2id/scrypt + AES-256-GCM). Nova ne peut pas les lire sans lui.|Las contraseñas guardadas se cifran en este dispositivo con tu contraseña maestra (Argon2id/scrypt + AES-256-GCM). Nova no puede leerlas sin ella.|Gespeicherte Passwörter werden auf diesem Gerät mit deinem Master-Passwort verschlüsselt (Argon2id/scrypt + AES-256-GCM). Ohne es kann Nova sie nicht lesen.|保存したパスワードはマスターパスワードでこのデバイス上に暗号化されます（Argon2id/scrypt + AES-256-GCM）。Nova はマスターパスワードなしでは読み取れません。|As senhas salvas são criptografadas neste dispositivo com sua senha mestra (Argon2id/scrypt + AES-256-GCM). A Nova não consegue lê-las sem ela.
+Password vault|Coffre de mots de passe|Bóveda de contraseñas|Passwort-Tresor|パスワード保管庫|Cofre de senhas
+Checking…|Vérification…|Comprobando…|Wird geprüft…|確認中…|Verificando…
+Auto-fill|Saisie automatique|Autocompletar|Automatisch ausfüllen|自動入力|Preenchimento automático
+Fill the sign-in form automatically when a site has exactly one saved account (never submits it)|Remplir le formulaire de connexion automatiquement quand un site a un seul compte enregistré (sans jamais l’envoyer)|Rellenar el formulario de inicio de sesión automáticamente cuando un sitio tiene una sola cuenta guardada (nunca lo envía)|Anmeldeformular automatisch ausfüllen, wenn für eine Website genau ein Konto gespeichert ist (wird nie abgeschickt)|保存済みアカウントが 1 つだけのサイトではログインフォームを自動入力します（送信はしません）|Preencher o formulário de login automaticamente quando um site tem exatamente uma conta salva (nunca o envia)
+Auto-lock|Verrouillage automatique|Bloqueo automático|Automatische Sperre|自動ロック|Bloqueio automático
+Lock the vault after this much inactivity (it also locks when the computer locks or sleeps)|Verrouiller le coffre après cette durée d’inactivité (il se verrouille aussi quand l’ordinateur se verrouille ou se met en veille)|Bloquear la bóveda tras este tiempo de inactividad (también se bloquea cuando el equipo se bloquea o suspende)|Tresor nach dieser Inaktivitätsdauer sperren (er sperrt auch, wenn der Computer gesperrt wird oder in den Ruhezustand geht)|この時間操作がないと保管庫をロックします（PC のロックやスリープ時にもロックされます）|Bloquear o cofre após este tempo de inatividade (também bloqueia quando o computador bloqueia ou suspende)
+Checks Have I Been Pwned. Only the first 5 characters of each password's SHA-1 hash are sent, never the password.|Vérifie Have I Been Pwned. Seuls les 5 premiers caractères du hachage SHA-1 de chaque mot de passe sont envoyés, jamais le mot de passe.|Consulta Have I Been Pwned. Solo se envían los 5 primeros caracteres del hash SHA-1 de cada contraseña, nunca la contraseña.|Prüft Have I Been Pwned. Es werden nur die ersten 5 Zeichen des SHA-1-Hashes jedes Passworts gesendet, nie das Passwort.|Have I Been Pwned で確認します。送信するのは各パスワードの SHA-1 ハッシュの先頭 5 文字だけで、パスワード自体は送信しません。|Consulta o Have I Been Pwned. Só os 5 primeiros caracteres do hash SHA-1 de cada senha são enviados, nunca a senha.
+The assistant can click, type and scroll in your tabs after you approve its plan. It never types passwords or payment details, and asks again before submitting anything|L’assistant peut cliquer, saisir et faire défiler vos onglets après votre accord sur son plan. Il ne saisit jamais de mot de passe ni de données de paiement, et redemande avant tout envoi|El asistente puede hacer clic, escribir y desplazarse en tus pestañas cuando apruebas su plan. Nunca escribe contraseñas ni datos de pago, y vuelve a preguntar antes de enviar algo|Der Assistent kann nach deiner Freigabe seines Plans in Tabs klicken, tippen und scrollen. Er gibt nie Passwörter oder Zahlungsdaten ein und fragt vor dem Absenden erneut|プランを承認すると、アシスタントがタブ内でクリック、入力、スクロールを行います。パスワードや支払い情報は入力せず、送信前には再度確認します|O assistente pode clicar, digitar e rolar nas suas abas depois que você aprova o plano. Nunca digita senhas nem dados de pagamento e pergunta de novo antes de enviar algo
+Live session|Session Live|Sesión Live|Live-Sitzung|ライブセッション|Sessão Live
+Browse together|Naviguer ensemble|Navegar juntos|Gemeinsam surfen|一緒にブラウズ|Navegar juntos
+Start a session|Démarrer une session|Iniciar una sesión|Sitzung starten|セッションを開始|Iniciar uma sessão
+Join with a code|Rejoindre avec un code|Unirse con un código|Mit Code beitreten|コードで参加|Entrar com um código
+Session name|Nom de la session|Nombre de la sesión|Sitzungsname|セッション名|Nome da sessão
+Start|Démarrer|Iniciar|Starten|開始|Iniciar
+Join|Rejoindre|Unirse|Beitreten|参加|Entrar
+Sign in|Se connecter|Iniciar sesión|Anmelden|ログイン|Entrar
+Copy|Copier|Copiar|Kopieren|コピー|Copiar
+Code copied|Code copié|Código copiado|Code kopiert|コードをコピーしました|Código copiado
+People here|Personnes présentes|Personas aquí|Anwesende|参加者|Pessoas aqui
+Host|Hôte|Anfitrión|Gastgeber|ホスト|Anfitrião
+Leave session|Quitter la session|Salir de la sesión|Sitzung verlassen|セッションから退出|Sair da sessão
+End session for everyone|Terminer la session pour tous|Terminar la sesión para todos|Sitzung für alle beenden|全員のセッションを終了|Encerrar a sessão para todos
+Follow me|Me suivre|Seguirme|Mir folgen|自分に追従|Seguir-me
+Free|Libre|Libre|Frei|自由|Livre
+Follow host|Suivre l’hôte|Seguir al anfitrión|Gastgeber folgen|ホストに追従|Seguir o anfitrião
+Free browsing|Navigation libre|Navegación libre|Freies Surfen|自由にブラウズ|Navegação livre
+Chat|Discussion|Chat|Chat|チャット|Chat
+Message everyone|Écrire à tous|Escribir a todos|Nachricht an alle|全員にメッセージ|Mensagem para todos
+No messages yet|Aucun message pour l’instant|Aún no hay mensajes|Noch keine Nachrichten|まだメッセージはありません|Ainda não há mensagens
+Nova AI is controlling this tab|Nova AI contrôle cet onglet|Nova AI está controlando esta pestaña|Nova AI steuert diesen Tab|Nova AI がこのタブを操作中|A Nova AI está controlando esta aba
+Stop|Arrêter|Detener|Stopp|停止|Parar
+Allow and run|Autoriser et lancer|Permitir y ejecutar|Erlauben und ausführen|許可して実行|Permitir e executar
+Cancel|Annuler|Cancelar|Abbrechen|キャンセル|Cancelar
+Allow this step?|Autoriser cette étape ?|¿Permitir este paso?|Diesen Schritt erlauben?|このステップを許可しますか？|Permitir esta etapa?
+Allow|Autoriser|Permitir|Erlauben|許可|Permitir
+Tell Nova AI what to do in this tab|Dites à Nova AI quoi faire dans cet onglet|Dile a Nova AI qué hacer en esta pestaña|Sag Nova AI, was es in diesem Tab tun soll|このタブで Nova AI にしてほしいことを入力|Diga à Nova AI o que fazer nesta aba
 200+ models — one key|Plus de 200 modèles avec une clé|Más de 200 modelos con una clave|Über 200 Modelle mit einem Schlüssel|1つのキーで200以上のモデル|Mais de 200 modelos com uma chave
 API key and a model ID from your Together account are required|Clé API et identifiant de modèle Together requis|Se requieren clave API e ID de modelo de Together|API-Schlüssel und Modell-ID Ihres Together-Kontos erforderlich|TogetherのAPIキーとモデルIDが必要|São necessários chave API e ID do modelo da sua conta Together
 A Groq API key is required to send messages|Une clé API Groq est nécessaire pour envoyer des messages|Se requiere una clave API de Groq para enviar mensajes|Zum Senden ist ein Groq-API-Schlüssel erforderlich|メッセージ送信にはGroq APIキーが必要|É necessária uma chave API Groq para enviar mensagens

@@ -8,7 +8,7 @@ const path  = require('path');
 const fs    = require('fs');
 const { requestAI } = require('./ai-request');
 const { startUIServer } = require('./ui-server');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 
 // Set custom cache path to avoid access denied errors
 app.commandLine.appendSwitch('disk-cache-dir', path.join(app.getPath('userData'), 'Cache2'));
@@ -75,7 +75,6 @@ app.commandLine.appendSwitch('disable-session-crashed-bubble');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('ignore-certificate-errors');
 app.commandLine.appendSwitch('allow-insecure-localhost');
 // ── YouTube / media playback fixes ───────────────────────────────────────────
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -130,11 +129,9 @@ const WHITELIST = new Set([
   'youtube.com','youtu.be','ytimg.com','googlevideo.com','yt3.ggpht.com',
   'i.ytimg.com','s.ytimg.com','yt3.googleusercontent.com',
   'youtube-nocookie.com','youtubei.googleapis.com',
-  // Google auth + Firebase
+  // Google auth + Supabase (Nova accounts, Live sessions)
   'accounts.google.com','oauth2.googleapis.com','apis.google.com',
-  'firebase.google.com','firebaseapp.com','firestore.googleapis.com',
-  'identitytoolkit.googleapis.com','securetoken.googleapis.com',
-  'firebase.googleapis.com','fcm.googleapis.com',
+  'supabase.co','supabase.com',
   // Microsoft OAuth
   'login.microsoftonline.com','login.live.com','microsoftonline.com',
   'microsoft.com','live.com','outlook.com','office.com',
@@ -167,6 +164,31 @@ const isBlocked = url => {
 const CHROME_UA = app.userAgentFallback
   .replace(/\sElectron\/\S+/g, '')
   .replace(/\snova-browser\/\S+/gi, '');
+
+// Client hints: a real Chrome lists a "Google Chrome" brand next to "Chromium".
+// Without it, OAuth providers (Google, Microsoft…) treat Nova as an unknown,
+// possibly embedded browser. preload-page.js patches navigator.userAgentData to match.
+// Overriding the UA string makes Chromium stop sending UA client hints, while
+// navigator.userAgentData still exists — a mismatch that bot checks flag. Send
+// the low-entropy hints exactly as Chrome does (secure origins only).
+const CHROME_MAJOR = String(process.versions.chrome || '').split('.')[0];
+const SEC_CH_UA = `"Chromium";v="${CHROME_MAJOR}", "Not(A:Brand";v="24", "Google Chrome";v="${CHROME_MAJOR}"`;
+const SEC_CH_UA_PLATFORM = process.platform === 'win32' ? '"Windows"' : process.platform === 'darwin' ? '"macOS"' : '"Linux"';
+const isTrustworthyURL = url => { try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'wss:' || isLocalHost(u.hostname); } catch { return false; } };
+function withChromeBrand(value) {
+  if (!value || /Google Chrome/.test(value)) return value;
+  const m = value.match(/"Chromium";v="([^"]+)"/);
+  return m ? `${value}, "Google Chrome";v="${m[1]}"` : value;
+}
+// Google refuses sign-in from Chromium-based apps it does not recognise ("This
+// browser or app may not be secure"), whatever the UA says. Like other independent
+// browsers, Nova presents itself as Firefox on Google's sign-in host only.
+const FIREFOX_UA = process.platform === 'darwin'
+  ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0'
+  : process.platform === 'linux'
+  ? 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
+  : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
+const isGoogleSignIn = url => { try { return new URL(url).hostname === 'accounts.google.com'; } catch { return false; } };
 
 // ── Session hooks ─────────────────────────────────────────────────────────────
 // Electron keeps ONE listener per webRequest event per session: registering a
@@ -202,6 +224,21 @@ function installSessionHooks(ses) {
     const h = { ...details.requestHeaders };
     // Strip Electron from the UA (keeps per-tab overrides such as device emulation)
     h['User-Agent'] = h['User-Agent'] ? h['User-Agent'].replace(/\s*Electron\/[\d.]+/g, '') : CHROME_UA;
+    if (isGoogleSignIn(details.url)) {
+      h['User-Agent'] = FIREFOX_UA;
+      for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+    } else {
+      for (const k of Object.keys(h)) {
+        if (/^sec-ch-ua$/i.test(k) || /^sec-ch-ua-full-version-list$/i.test(k)) h[k] = withChromeBrand(h[k]);
+      }
+      const has = name => Object.keys(h).some(k => k.toLowerCase() === name);
+      if (CHROME_MAJOR && !has('sec-ch-ua') && isTrustworthyURL(details.url) && !/Firefox\//.test(h['User-Agent'] || '')
+          && !/Mobile|Android|iPhone/.test(h['User-Agent'] || '')) {
+        h['sec-ch-ua'] = SEC_CH_UA;
+        h['sec-ch-ua-mobile'] = '?0';
+        h['sec-ch-ua-platform'] = SEC_CH_UA_PLATFORM;
+      }
+    }
     if (_gpcEnabled) h['Sec-GPC'] = '1'; else delete h['Sec-GPC'];
     cb({ requestHeaders: h });
   });
@@ -275,6 +312,69 @@ function isSafeURL(url) {
   return safe.test(url) || url === 'about:blank' || url === 'about:newtab';
 }
 
+// ── Documents: file:// PDFs and text files open in Nova's viewer/editor ────────
+// The viewer (doc-viewer.html on the UI origin) gets the file only through a
+// one-off token Nova itself created, so web pages cannot make it read local files.
+const DOC_TEXT_EXT = /\.(txt|text|md|markdown|csv|tsv|log|json|jsonc|xml|ya?ml|ini|cfg|conf|toml|env|js|mjs|cjs|ts|tsx|jsx|css|scss|py|java|c|cc|cpp|h|hpp|cs|go|rs|rb|php|sh|ps1|bat|cmd|sql|lua|kt|swift)$/i;
+const PDFJS_AVAILABLE = (() => { try { return fs.existsSync(path.join(__dirname, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')); } catch { return false; } })();
+const _docTokens = new Map(); // token → { path, url, kind }
+function docInfoFor(url) {
+  if (typeof url !== 'string' || !/^file:/i.test(url)) return null;
+  let p; try { p = fileURLToPath(url.split('#')[0]); } catch { return null; }
+  if (/\.pdf$/i.test(p)) return PDFJS_AVAILABLE ? { kind: 'pdf', path: p } : null; // else Chromium's own PDF viewer
+  if (DOC_TEXT_EXT.test(p)) return { kind: 'text', path: p };
+  return null;
+}
+function docViewerURL(url) {
+  const info = docInfoFor(url);
+  if (!info || !uiServer) return null;
+  const token = require('crypto').randomBytes(18).toString('hex');
+  _docTokens.set(token, { ...info, url: url.split('#')[0] });
+  return `${uiServer.origin}/doc-viewer.html?t=${token}`;
+}
+const resolveDocURL = url => docViewerURL(url) || url;
+// Viewer URL → the file URL it shows (for the address bar and history)
+function docFileForViewerURL(u) {
+  if (!uiServer || typeof u !== 'string' || !u.startsWith(uiServer.origin + '/doc-viewer.html')) return null;
+  try { return _docTokens.get(new URL(u).searchParams.get('t')) || null; } catch { return null; }
+}
+function docForSender(sender) {
+  try { return docFileForViewerURL(sender.getURL()); } catch { return null; }
+}
+ipcMain.handle('doc-open', async e => {
+  const doc = docForSender(e.sender); if (!doc) return null;
+  try {
+    const data = await fs.promises.readFile(doc.path);
+    let writable = true; try { await fs.promises.access(doc.path, fs.constants.W_OK); } catch { writable = false; }
+    return { name: path.basename(doc.path), path: doc.path, url: doc.url, kind: doc.kind, writable,
+             data: doc.kind === 'text' ? data.toString('utf8') : new Uint8Array(data) };
+  } catch (err) { return { error: err.code === 'ENOENT' ? 'This file no longer exists' : 'Nova could not open this file' }; }
+});
+const docPayload = data => typeof data === 'string' ? data : Buffer.from(data instanceof Uint8Array ? data : new Uint8Array(data || []));
+ipcMain.handle('doc-save', async (e, { data } = {}) => {
+  const doc = docForSender(e.sender); if (!doc) return { ok: false };
+  try { await fs.promises.writeFile(doc.path, docPayload(data)); return { ok: true }; }
+  catch { return { ok: false, error: 'Nova could not save this file (it may be read-only or open in another app)' }; }
+});
+ipcMain.handle('doc-save-as', async (e, { data } = {}) => {
+  const doc = docForSender(e.sender); if (!doc) return { ok: false };
+  const win = BrowserWindow.fromWebContents(e.sender) || [...windowContexts.values()].find(c => [...c.views.values()].some(v => v.webContents === e.sender))?.mainWindow;
+  const ext = path.extname(doc.path).slice(1) || 'txt';
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: doc.path, filters: [{ name: ext.toUpperCase(), extensions: [ext] }, { name: 'All files', extensions: ['*'] }],
+  });
+  if (canceled || !filePath) return { ok: false, canceled: true };
+  try { await fs.promises.writeFile(filePath, docPayload(data)); return { ok: true, path: filePath }; }
+  catch { return { ok: false, error: 'Nova could not save the file there' }; }
+});
+ipcMain.on('doc-summarize', (e, { text } = {}) => {
+  if (!docForSender(e.sender) || typeof text !== 'string') return;
+  for (const ctx of windowContexts.values()) {
+    for (const [tabId, v] of ctx.views) if (v.webContents === e.sender && !ctx.mainWindow.isDestroyed())
+      ctx.mainWindow.webContents.send('keyboard-shortcut', { action: 'ai-summarize', tabId, text: text.slice(0, 24000) });
+  }
+});
+
 // ── Create Window ─────────────────────────────────────────────────────────────
 async function readLegacyPreferences() {
   const migration = new BrowserWindow({ show: false, webPreferences: {
@@ -302,7 +402,7 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   const winOpts = {
     width: 1280, height: 800, minWidth: 900, minHeight: 600,
     show: false, frame: false,
-    backgroundColor: isPrivate ? '#0e0b1a' : '#13131a',
+    backgroundColor: isPrivate ? '#1f1f23' : (require('electron').nativeTheme.shouldUseDarkColors ? '#202124' : '#dee1e6'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false,
@@ -342,9 +442,17 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
     });
   });
   win.webContents.on('console-message', (_e, _l, m) => console.log(`[UI:${ctxId}]`, m));
+  // Mouse back/forward buttons (Windows app-commands), as in Chrome
+  win.on('app-command', (_e, cmd) => {
+    const v = ctx.activeViewId && ctx.views.get(ctx.activeViewId);
+    if (!v || v.webContents.isDestroyed()) return;
+    if (cmd === 'browser-backward') goBackFromView(ctx, ctx.activeViewId, v);
+    else if (cmd === 'browser-forward' && v.webContents.canGoForward()) v.webContents.goForward();
+    else if (cmd === 'browser-refresh') v.webContents.reload();
+  });
   win.on('resize', () => {
     if (ctx._popupOpen) {
-      setPopupVisible(ctx, false);
+      ctx._popupOpen = false; updateCover(ctx);
       win.webContents.send('close-browser-popups');
     }
     repositionView(ctx);
@@ -417,21 +525,38 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
 }
 
 // ── View layout ───────────────────────────────────────────────────────────────
-function getContentBounds(ctx, side = 'full') {
+function getContentBounds(ctx, side = 'full', { auto = true } = {}) {
   const [w, h] = ctx.mainWindow.getContentSize();
   const fullscreen = ctx.mainWindow.isFullScreen();
   const top = fullscreen ? 0 : (ctx.chromeHeight ?? 88) + (ctx.viewExtraTop || 0) + (ctx.panelExtraTop || 0);
   const y = Math.min(h, Math.max(0, Math.ceil(top)));
   const x = fullscreen ? 0 : Math.min(w, Math.max(0, ctx.verticalTabWidth || 0));
   const width = Math.max(0, w - x - (fullscreen ? 0 : ctx.sidebarWidth || 0));
-  const height = Math.max(0, h - y - (fullscreen ? 0 : ctx.statusBarHeight ?? 22));
+  let height = Math.max(0, h - y - (fullscreen ? 0 : ctx.statusBarHeight ?? 22));
+  // Bars and toasts from the UI (password offer, find bar, toasts…) push the page
+  // in from the top/bottom edge, like Chrome's infobars, so they are never hidden under it.
+  let ay = y;
+  if (auto && ctx.autoInset) {
+    const t = Math.min(ctx.autoInset.top || 0, height), b = Math.min(ctx.autoInset.bottom || 0, height - t);
+    ay = y + t; height = Math.max(0, height - t - b);
+  }
   if (ctx.splitActive && side !== 'full') {
     const gap = Math.min(4, width);
     const leftWidth = Math.floor((width - gap) * (ctx.splitRatio ?? 0.5));
-    if (side === 'left') return { x, y, width: leftWidth, height };
-    return { x: x + leftWidth + gap, y, width: width - gap - leftWidth, height };
+    if (side === 'left') return { x, y: ay, width: leftWidth, height };
+    return { x: x + leftWidth + gap, y: ay, width: width - gap - leftWidth, height };
   }
-  return { x, y, width, height };
+  return { x, y: ay, width, height };
+}
+// The UI needs to know where pages sit (before UI insets) to keep its own
+// prompts from ending up underneath them.
+function sendPageArea(ctx) {
+  if (ctx.mainWindow.isDestroyed() || ctx.mainWindow.isMinimized()) return;
+  const bounds = ctx.activeViewId ? getContentBounds(ctx, 'full', { auto: false }) : null;
+  const key = JSON.stringify(bounds);
+  if (key === ctx._pageAreaKey) return;
+  ctx._pageAreaKey = key;
+  ctx.mainWindow.webContents.send('page-area', { bounds });
 }
 // A page that has not painted yet (Chrome-style paint holding) is parked just right
 // of the window at its REAL size, so it lays out correctly before being revealed.
@@ -448,9 +573,12 @@ function repositionView(ctx) {
   if (ctx.mainWindow.isDestroyed()) return;
   // Minimized windows report a tiny/zero size — laying out now would collapse the page
   if (ctx.mainWindow.isMinimized()) return;
+  sendPageArea(ctx);
   // Pages are detached while an overlay/dialog/toolbar popup is showing
-  if (ctx._overlayOpen || ctx._popupOpen) return;
+  // (except during a passkey request — see 'webauthn-state')
+  if ((ctx._overlayOpen || ctx._popupOpen) && !ctx._webauthnHold) return;
   if (!ctx.activeViewId) return;
+  if (ctx._heldView && !ctx._heldView.webContents.isDestroyed()) ctx._heldView.setBounds(getContentBounds(ctx));
   placeView(ctx, ctx.views.get(ctx.activeViewId), ctx.splitActive ? 'left' : 'full');
   if (ctx.splitActive && ctx.splitSecondaryId) placeView(ctx, ctx.views.get(ctx.splitSecondaryId), 'right');
 }
@@ -471,7 +599,7 @@ function sendNavState(ctx, tabId, view) {
     canGoBack:    view.webContents.canGoBack(),
     canGoForward: view.webContents.canGoForward(),
     isLoading:    view.webContents.isLoading(),
-    url:          view._errorUrl || view.webContents.getURL(),
+    url:          view._errorUrl || docFileForViewerURL(view.webContents.getURL())?.url || view.webContents.getURL(),
     zoom:         Math.round(view.webContents.getZoomFactor() * 100),
     isMuted:      view.webContents.isAudioMuted(),
   });
@@ -494,6 +622,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
       sandbox: true,
       session: ses,
       javascript: _jsEnabled,
+      plugins: true, // Chromium's PDF viewer (used when pdf.js isn't installed)
     },
   });
   const initialZoom = zoom > 0 && zoom <= 3 ? zoom : zoom / 100;
@@ -522,10 +651,34 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     }
     view._awaitingPaint = false;
     clearTimeout(view._revealTimer);
+    // Drop the page that was held on screen while this one loaded
+    const held = ctx._heldView;
+    if (held && ctx.activeViewId === tabId) {
+      ctx._heldView = null;
+      try { if (!ctx.mainWindow.isDestroyed() && ctx.views.get(ctx.activeViewId) !== held) ctx.mainWindow.removeBrowserView(held); } catch {}
+    }
     if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) repositionView(ctx);
     if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('tab-revealed', { tabId });
   };
   view._reveal = reveal;
+  // Ctrl+wheel and touchpad pinch zoom, like Chrome
+  view.webContents.on('zoom-changed', (_e, dir) => {
+    const steps = [0.25,0.33,0.5,0.67,0.75,0.8,0.9,1,1.1,1.25,1.5,1.75,2,2.5,3,4,5];
+    const cur = view.webContents.getZoomFactor();
+    const z = dir === 'in' ? (steps.find(s => s > cur + 0.001) ?? 5) : ([...steps].reverse().find(s => s < cur - 0.001) ?? 0.25);
+    view.webContents.setZoomFactor(z);
+    if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('zoom-changed', { tabId, zoom: Math.round(z * 100) });
+  });
+  view.webContents.once('did-finish-load', () => { try { view.webContents.setVisualZoomLevelLimits(1, 3); } catch {} });
+  // Hovered link → URL bubble at the bottom-left (Chrome's status bubble)
+  view.webContents.on('update-target-url', (_e, u) => {
+    if (!view.webContents.isDestroyed()) view.webContents.send('nova-link-bubble', u || '');
+  });
+  view.webContents.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
+    if (!isMainFrame || view._uaOverride) return; // device emulation owns the UA
+    const want = isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA;
+    if (view.webContents.getUserAgent() !== want) view.webContents.setUserAgent(want);
+  });
   if (view._awaitingPaint) view._revealTimer = setTimeout(reveal, 15000); // never hold forever
   view.webContents.on('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
   view.webContents.on('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
@@ -561,6 +714,8 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
       return;
     }
     view._errorUrl = null;
+    const doc = docFileForViewerURL(u);
+    if (doc) u = doc.url; // show the document, not the viewer
     const title = view.webContents.getTitle();
     send('tab-navigated', { tabId, url: u, title });
     sendNavState(ctx, tabId, view);
@@ -608,78 +763,125 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     send('tab-audio', { tabId, audible: view.webContents.isCurrentlyAudible(), muted: view.webContents.isAudioMuted() });
   });
 
-  // Context menu
+  // Context menu — same entries and order as Chrome
   view.webContents.on('context-menu', (e, p) => {
     const { clipboard } = require('electron');
+    const wc = view.webContents;
     const items = [];
-    if (p.canGoBack)    items.push({ label: 'Back',    click: () => view.webContents.goBack()    });
-    if (p.canGoForward) items.push({ label: 'Forward', click: () => view.webContents.goForward() });
-    items.push({ label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: () => view.webContents.reload() });
-    if (p.canGoBack || p.canGoForward) items.push({ type: 'separator' });
-    if (p.linkURL) {
-      items.push({ label: 'Open Link in New Tab',     click: () => send('open-url-new-tab', { url: p.linkURL }) });
-      items.push({ label: 'Open Link in Private Tab', click: () => send('open-url-private-tab', { url: p.linkURL }) });
-      items.push({ label: 'Copy Link Address',        click: () => clipboard.writeText(p.linkURL) });
-      items.push({ type: 'separator' });
+    const sep = () => { if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' }); };
+    // Media element under the pointer (p.x/p.y are in view pixels)
+    const onMedia = js => wc.executeJavaScript(`(() => { const z = ${wc.getZoomFactor()}; const el = document.elementFromPoint(${p.x} / z, ${p.y} / z); const m = el && (el.closest('video,audio')); if (!m) return; ${js} })()`).catch(() => {});
+
+    // Spelling
+    if (p.misspelledWord) {
+      (p.dictionarySuggestions || []).slice(0, 5).forEach(w => items.push({ label: w, click: () => wc.replaceMisspelling(w) }));
+      if (!(p.dictionarySuggestions || []).length) items.push({ label: 'No spelling suggestions', enabled: false });
+      items.push({ label: 'Add to dictionary', click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+      sep();
     }
-    if (p.selectionText) {
-      items.push({ label: `Search for "${p.selectionText.slice(0,30)}"`,
-        click: () => send('open-url-new-tab', { url: `https://www.google.com/search?q=${encodeURIComponent(p.selectionText)}` }) });
-      items.push({ label: 'Copy', role: 'copy' });
-      items.push({ type: 'separator' });
+    if (p.linkURL) {
+      items.push({ label: 'Open link in new tab',            click: () => send('open-url-new-tab', { url: p.linkURL, background: true }) });
+      items.push({ label: 'Open link in new window',         click: () => createWindow(ctx.isPrivate, p.linkURL) });
+      items.push({ label: 'Open link in InPrivate window',   click: () => createWindow(true, p.linkURL) });
+      sep();
+      items.push({ label: 'Save link as…',                   click: () => wc.downloadURL(p.linkURL) });
+      items.push({ label: 'Copy link address',               click: () => clipboard.writeText(p.linkURL) });
+      if (p.linkText && p.mediaType !== 'image') items.push({ label: 'Copy link text', click: () => clipboard.writeText(p.linkText) });
+      sep();
+    }
+    if (p.mediaType === 'image' && p.srcURL) {
+      items.push({ label: 'Open image in new tab',  click: () => send('open-url-new-tab', { url: p.srcURL, background: true }) });
+      items.push({ label: 'Save image as…',         click: () => wc.downloadURL(p.srcURL) });
+      items.push({ label: 'Copy image',             click: () => wc.copyImageAt(p.x, p.y) });
+      items.push({ label: 'Copy image address',     click: () => clipboard.writeText(p.srcURL) });
+      sep();
+    }
+    if ((p.mediaType === 'video' || p.mediaType === 'audio') && p.srcURL !== undefined) {
+      const f = p.mediaFlags || {};
+      items.push({ label: f.isPaused ? 'Play' : 'Pause', click: () => onMedia('m.paused ? m.play() : m.pause()') });
+      items.push({ label: f.isMuted ? 'Unmute' : 'Mute', click: () => onMedia('m.muted = !m.muted') });
+      items.push({ label: 'Loop', type: 'checkbox', checked: !!f.isLooping, click: () => onMedia('m.loop = !m.loop') });
+      items.push({ label: 'Show controls', type: 'checkbox', checked: !!f.isControlsVisible, click: () => onMedia('m.controls = !m.controls') });
+      if (p.mediaType === 'video') items.push({ label: 'Picture in picture', click: () => onMedia('document.pictureInPictureElement ? document.exitPictureInPicture() : m.requestPictureInPicture()') });
+      sep();
+      if (p.srcURL && /^https?:/i.test(p.srcURL)) {
+        items.push({ label: `Open ${p.mediaType} in new tab`, click: () => send('open-url-new-tab', { url: p.srcURL, background: true }) });
+        items.push({ label: `Save ${p.mediaType} as…`,       click: () => wc.downloadURL(p.srcURL) });
+        items.push({ label: `Copy ${p.mediaType} address`,   click: () => clipboard.writeText(p.srcURL) });
+        sep();
+      }
     }
     if (p.isEditable) {
-      items.push({ label: 'Cut', role: 'cut' }, { label: 'Copy', role: 'copy' }, { label: 'Paste', role: 'paste' });
-      items.push({ type: 'separator' });
+      const ef = p.editFlags || {};
+      items.push({ label: 'Emoji', click: () => app.showEmojiPanel() });
+      sep();
+      items.push({ label: 'Undo',  role: 'undo',  enabled: ef.canUndo !== false });
+      items.push({ label: 'Redo',  role: 'redo',  enabled: ef.canRedo !== false });
+      sep();
+      items.push({ label: 'Cut',   role: 'cut',   enabled: ef.canCut !== false });
+      items.push({ label: 'Copy',  role: 'copy',  enabled: ef.canCopy !== false });
+      items.push({ label: 'Paste', role: 'paste', enabled: ef.canPaste !== false });
+      items.push({ label: 'Paste as plain text', role: 'pasteAndMatchStyle', enabled: ef.canPaste !== false });
+      items.push({ label: 'Select all', role: 'selectAll' });
+      sep();
+    } else if (p.selectionText && p.selectionText.trim()) {
+      const q = p.selectionText.trim();
+      items.push({ label: 'Copy', role: 'copy' });
+      items.push({ label: `Search the web for “${q.length > 28 ? q.slice(0, 28) + '…' : q}”`, click: () => send('keyboard-shortcut', { action: 'search-text', text: q, tabId }) });
+      items.push({ label: 'Print…', click: () => wc.print() });
+      sep();
     }
-    if (p.srcURL && p.mediaType === 'image') {
-      items.push({ label: 'Open Image in New Tab', click: () => send('open-url-new-tab', { url: p.srcURL }) });
-      items.push({ label: 'Copy Image URL',        click: () => clipboard.writeText(p.srcURL) });
-      items.push({ type: 'separator' });
+    const plainPage = !p.linkURL && !p.isEditable && !(p.selectionText && p.selectionText.trim())
+                      && (!p.mediaType || p.mediaType === 'none' || p.mediaType === 'canvas');
+    if (plainPage) {
+      {
+        items.push({ label: 'Back',    enabled: wc.canGoBack(),    click: () => wc.goBack() });
+        items.push({ label: 'Forward', enabled: wc.canGoForward(), click: () => wc.goForward() });
+        items.push({ label: 'Reload',  click: () => wc.reload() });
+        sep();
+        items.push({ label: 'Save as…',   click: () => send('keyboard-shortcut', { action: 'save-page', tabId }) });
+        items.push({ label: 'Print…',     click: () => wc.print() });
+        items.push({ label: 'Screenshot', click: () => takeScreenshot(ctx, tabId) });
+        items.push({ label: 'Immersive reader', click: () => send('keyboard-shortcut', { action: 'reader-mode', tabId }) });
+        sep();
+        items.push({ label: 'View page source', click: () => send('open-url-new-tab', { url: 'view-source:' + wc.getURL() }) });
+      }
     }
-    items.push({ label: 'Save As…',      click: () => view.webContents.downloadURL(view.webContents.getURL()) });
-    items.push({ label: 'Print…',        click: () => view.webContents.print() });
-    items.push({ label: 'Screenshot',    click: () => takeScreenshot(ctx, tabId) });
-    items.push({ label: 'Reader Mode',   click: () => send('keyboard-shortcut', { action: 'reader-mode', tabId }) });
-    items.push({ type: 'separator' });
-    items.push({ label: 'View Page Source', click: () => send('open-url-new-tab', { url: 'view-source:' + view.webContents.getURL() }) });
-    items.push({ label: 'Inspect Element',  click: () => view.webContents.inspectElement(p.x, p.y) });
+    sep();
+    items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: ctx.mainWindow });
   });
 
-  // Keyboard shortcuts from BrowserView
+  // Keyboard, Chrome's model: a few browser shortcuts are reserved and never reach
+  // the page; the rest go to the page first and come back through preload-page.js
+  // ('page-shortcut') only when the page did not handle them.
   view.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     const ctrl = input.control || input.meta;
     const key  = input.key;
-    const ks   = (action, extra={}) => { e.preventDefault(); send('keyboard-shortcut', { action, tabId, ...extra }); };
+    const lower = key.length === 1 ? key.toLowerCase() : key;
+    const wc = view.webContents;
+    const fwd = () => { e.preventDefault(); send('forward-key', { key, code: input.code, ctrl: input.control, meta: input.meta, shift: input.shift, alt: input.alt, tabId }); };
+    const zoomTo = z => { z = Math.max(0.25, Math.min(z, 5)); wc.setZoomFactor(z); send('zoom-changed', { tabId, zoom: Math.round(z * 100) }); };
 
-    if (ctrl && key === 't')                  ks('new-tab');
-    if (ctrl && input.shift && key === 'N')   ks('new-private-tab');
-    if (ctrl && key === 'n' && !input.shift)  ks('new-window');
-    if (ctrl && key === 'w')                  ks('close-tab');
-    if (ctrl && key === 'l')                  ks('focus-omnibar');
-    if (ctrl && key === 'f')                  ks('find');
-    if (ctrl && key === 'd')                  ks('bookmark', { url: view.webContents.getURL(), title: view.webContents.getTitle() });
-    if (ctrl && key === 'h')                  ks('history');
-    if (ctrl && key === 'j')                  ks('downloads');
-    if (ctrl && key === 'm')                  ks('mute-tab');
-    if (ctrl && key === 'p')                  ks('pin-tab');
-    if (ctrl && key === 'u')                  ks('reader-mode');
-    // Escape must still reach the page (close modals, exit video fullscreen) — notify only
-    if (key === 'Escape')                     send('keyboard-shortcut', { action: 'escape', tabId });
-    if (key === 'F12')                        view.webContents.toggleDevTools();
-    if (key === 'F5' || (ctrl && key === 'r')) { e.preventDefault(); view.webContents.reload(); }
-    if (ctrl && input.shift && key === 'R')   { e.preventDefault(); view.webContents.reloadIgnoringCache(); }
-
-    if (ctrl && (key === '=' || key === '+')) { e.preventDefault(); const z=Math.min(view.webContents.getZoomFactor()+0.1,3); view.webContents.setZoomFactor(z); send('zoom-changed',{tabId,zoom:Math.round(z*100)}); }
-    if (ctrl && key === '-')                  { e.preventDefault(); const z=Math.max(view.webContents.getZoomFactor()-0.1,0.3); view.webContents.setZoomFactor(z); send('zoom-changed',{tabId,zoom:Math.round(z*100)}); }
-    if (ctrl && key === '0')                  { e.preventDefault(); view.webContents.setZoomFactor(1); send('zoom-changed',{tabId,zoom:100}); }
-    if (ctrl && key>='1'&&key<='9')           ks('switch-tab', { index: parseInt(key)-1 });
-    if (ctrl && key==='Tab'&&!input.shift)    ks('next-tab');
-    if (ctrl && input.shift && key==='Tab')   ks('prev-tab');
-    if (input.alt && key==='ArrowLeft'  && view.webContents.canGoBack())    { e.preventDefault(); view.webContents.goBack();    }
-    if (input.alt && key==='ArrowRight' && view.webContents.canGoForward()) { e.preventDefault(); view.webContents.goForward(); }
+    // Reserved (the page can't override these in Chrome either)
+    if (ctrl && ['t', 'n', 'w'].includes(lower)) return fwd();
+    if (ctrl && (key === 'Tab' || key === 'PageUp' || key === 'PageDown' || key === 'F4')) return fwd();
+    if (ctrl && !input.alt && /^[1-9]$/.test(key)) return fwd();
+    if (key === 'F11') return fwd(); // (browser keys/mouse buttons arrive as 'app-command')
+    if (ctrl && input.shift && (lower === 'i' || lower === 'j' || lower === 'c') || key === 'F12') { e.preventDefault(); wc.toggleDevTools(); return; }
+    if (key === 'F5' || (ctrl && lower === 'r')) {
+      e.preventDefault();
+      (ctrl && input.shift) || (input.shift && key === 'F5') || (ctrl && key === 'F5') ? wc.reloadIgnoringCache() : wc.reload();
+      return;
+    }
+    if (ctrl && !input.alt && (key === '=' || key === '+')) { e.preventDefault(); zoomTo(wc.getZoomFactor() + 0.1); return; }
+    if (ctrl && !input.alt && key === '-')                  { e.preventDefault(); zoomTo(wc.getZoomFactor() - 0.1); return; }
+    if (ctrl && !input.alt && key === '0')                  { e.preventDefault(); zoomTo(1); return; }
+    if (input.alt && !ctrl && key === 'ArrowLeft')  { e.preventDefault(); goBackFromView(ctx, tabId, view); return; }
+    if (input.alt && !ctrl && key === 'ArrowRight') { e.preventDefault(); if (wc.canGoForward()) wc.goForward(); return; }
+    // Esc stops a page that is still loading, and still reaches the page
+    if (key === 'Escape') { if (wc.isLoading()) wc.stop(); send('keyboard-shortcut', { action: 'escape', tabId }); }
   });
 
   // Handle about:blank and similar
@@ -691,16 +893,16 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
       view.webContents.loadURL(u).catch(() => {});
     } else if (u.startsWith('view-source:')) {
       view.webContents.loadURL(u).catch(() => {});
-    } else if (/^https?:\/\//i.test(u) || /^ftp:\/\//i.test(u)) {
-      view.webContents.loadURL(u).catch(() => {});
     } else {
-      view.webContents.loadURL(u).catch(() => {});
+      view.webContents.loadURL(resolveDocURL(u)).catch(() => {});
     }
   };
   // ── Allow YouTube age gates and auth to navigate freely ─────────────────
   view.webContents.on('will-navigate', (event, navUrl) => {
-    // Never block YouTube navigations (age gates, sign-in flows, etc.)
-    // All blocking happens at the webRequest level via isBlocked()
+    // Links to local documents open in Nova's viewer/editor
+    const viewer = docViewerURL(navUrl);
+    if (viewer) { event.preventDefault(); view.webContents.loadURL(viewer).catch(() => {}); }
+    // All other blocking happens at the webRequest level via isBlocked()
   });
 
   // alert/confirm/prompt use Chromium's native dialogs (pages are context-isolated)
@@ -726,16 +928,32 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ── New window / popup handler ────────────────────────────────────────────
   // YouTube and other sites may open auth flows in new windows
   // We intercept and open as a tab in Nova instead
-  view.webContents.setWindowOpenHandler(({ url, disposition }) => {
-    if (disposition === 'new-tab' || disposition === 'foreground-tab') {
-      send('open-url-new-tab', { url });
-    } else if (disposition === 'background-tab') {
-      send('open-url-new-tab', { url });
-    } else {
-      // popup — open as a new tab in Nova
-      send('open-url-new-tab', { url });
+  view.webContents.setWindowOpenHandler(({ url, disposition, features }) => {
+    // Script popups (window.open with a size, e.g. "Sign in with Google") need a real
+    // window: the site talks to it through window.opener. Chrome does the same.
+    if (disposition === 'new-window' && features) {
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        autoHideMenuBar: true, backgroundColor: '#ffffff', minWidth: 200, minHeight: 150,
+        webPreferences: { preload: path.join(__dirname, 'preload-page.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      } };
     }
-    return { action: 'deny' }; // always deny native popup, handle in renderer
+    if (disposition === 'new-window') { createWindow(ctx.isPrivate, url); return { action: 'deny' }; } // Shift+click
+    // Ctrl/middle-click opens in the background; target=_blank opens in front
+    send('open-url-new-tab', { url, background: disposition === 'background-tab' });
+    return { action: 'deny' };
+  });
+  view.webContents.on('did-create-window', child => {
+    child.setMenuBarVisibility(false);
+    const cwc = child.webContents;
+    cwc.setUserAgent(CHROME_UA);
+    cwc.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
+      if (isMainFrame) cwc.setUserAgent(isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA);
+    });
+    cwc.setWindowOpenHandler(({ url }) => { send('open-url-new-tab', { url }); return { action: 'deny' }; });
+    cwc.on('certificate-error', (event, url, error, cert, callback) => {
+      let host = ''; try { host = new URL(url).hostname; } catch {}
+      if (isLocalHost(host)) { event.preventDefault(); callback(true); } else callback(false);
+    });
   });
 
   // ── Permission request + check handlers ─────────────────────────────────────
@@ -751,22 +969,14 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   if (permSes.setDevicePermissionHandler) permSes.setDevicePermissionHandler(() => true);
 
   // ── Certificate error ─────────────────────────────────────────────────────
+  // Like Chrome: an invalid certificate stops the load (Nova shows its error page).
+  // Local development hosts are the only exception.
   view.webContents.on('certificate-error', (event, url, error, certificate, callback) => {
-    event.preventDefault();
-    // For non-critical errors (expired certs, mismatched names), allow through
-    // YouTube and many CDNs use wildcard/intermediate certs that Electron rejects
-    const nonCritical = [
-      'net::ERR_CERT_DATE_INVALID',
-      'net::ERR_CERT_COMMON_NAME_INVALID',
-      'net::ERR_CERT_AUTHORITY_INVALID',
-      'net::ERR_CERT_WEAK_SIGNATURE_ALGORITHM',
-    ];
-    if (nonCritical.includes(error)) {
-      callback(true); // allow — same as ignore-certificate-errors flag
-    } else {
-      send('certificate-error', { url, error, tabId });
-      callback(true); // allow and notify renderer
-    }
+    let host = '';
+    try { host = new URL(url).hostname; } catch {}
+    if (isLocalHost(host)) { event.preventDefault(); callback(true); return; }
+    callback(false);
+    send('certificate-error', { url, error, tabId });
   });
 
   // ── Media playback state ──────────────────────────────────────────────────
@@ -804,10 +1014,19 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
 
 // ── Show / destroy ────────────────────────────────────────────────────────────
 function showView(ctx, id) {
-  ctx.views.forEach(v => ctx.mainWindow.removeBrowserView(v));
+  setImmediate(() => { if (!ctx.mainWindow.isDestroyed()) sendPageArea(ctx); });
+  // Chrome-style paint holding across tabs: when the page being shown has not
+  // painted yet, keep the page that was on screen until it has (see reveal()).
+  const prevId = ctx.activeViewId;
+  const target = id && ctx.views.get(id);
+  const prev = prevId && prevId !== id ? ctx.views.get(prevId) : null;
+  const holdPrev = !!(target && target._awaitingPaint && prev && !prev._awaitingPaint && !prev.webContents.isDestroyed()
+                      && !ctx._overlayOpen && !ctx._popupOpen && !ctx.splitActive);
+  ctx.views.forEach(v => { if (!(holdPrev && v === prev)) ctx.mainWindow.removeBrowserView(v); });
+  ctx._heldView = holdPrev ? prev : null;
   ctx.activeViewId = id && ctx.views.has(id) ? id : null;
   // While a dialog or toolbar popup is open the pages stay detached (re-attached on close)
-  if (ctx._overlayOpen || ctx._popupOpen) return;
+  if ((ctx._overlayOpen || ctx._popupOpen) && !ctx._webauthnHold) return;
   if (id && ctx.views.has(id)) {
     ctx.mainWindow.addBrowserView(ctx.views.get(id));
     ctx.activeViewId = id;
@@ -831,6 +1050,7 @@ function destroyView(ctx, id) {
   if (!v) return;
   ctx.views.delete(id);
   if (ctx.activeViewId === id) ctx.activeViewId = null;
+  if (ctx._heldView === v) ctx._heldView = null;
   try { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.removeBrowserView(v); } catch {}
   try { if (!v.webContents.isDestroyed()) v.webContents.destroy(); } catch {}
 }
@@ -890,8 +1110,8 @@ ipcMain.on('reader-mode', async (e, { tabId }) => {
         const content=(document.querySelector('article')||document.querySelector('[role="main"]')||document.querySelector('main')||document.querySelector('.content,.post,.article,.entry,#content,#main')||document.body);
         const html=content?content.innerHTML:document.body.innerHTML;
         document.open();document.write(\`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>\${t}</title>
-        <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#f9f6f0;color:#1a1a1a;font-family:Georgia,serif;font-size:18px;line-height:1.8;padding:56px 20px 40px;max-width:740px;margin:0 auto}h1,h2,h3{font-family:system-ui;line-height:1.3;margin:1.4em 0 .5em}h1{font-size:2em}p{margin-bottom:1.2em}img{max-width:100%;border-radius:6px;margin:1em 0}a{color:#4f46e5}blockquote{border-left:4px solid #ccc;padding-left:1em;color:#555;font-style:italic;margin:1em 0}pre,code{background:#f0f0f0;border-radius:4px;padding:2px 6px;font-family:monospace;font-size:.85em}pre{padding:1em;overflow-x:auto}ul,ol{padding-left:1.5em;margin-bottom:1em}#__nb{position:fixed;top:0;left:0;right:0;background:#f9f6f0;border-bottom:1px solid #ddd;padding:8px 20px;font-family:system-ui;font-size:13px;display:flex;align-items:center;gap:12px;z-index:9999}#__nb strong{font-size:13px}</style>
-        </head><body><div id="__nb">📖 <strong>Reader Mode</strong><span style="opacity:.4">·</span><span style="opacity:.6;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">\${t}</span></div>\${html}</body></html>\`);document.close();
+        <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#f9f6f0;color:#1a1a1a;font-family:Georgia,serif;font-size:18px;line-height:1.8;padding:56px 20px 40px;max-width:740px;margin:0 auto}h1,h2,h3{font-family:system-ui;line-height:1.3;margin:1.4em 0 .5em}h1{font-size:2em}p{margin-bottom:1.2em}img{max-width:100%;border-radius:6px;margin:1em 0}a{color:#1a73e8}blockquote{border-left:4px solid #ccc;padding-left:1em;color:#555;font-style:italic;margin:1em 0}pre,code{background:#f0f0f0;border-radius:4px;padding:2px 6px;font-family:monospace;font-size:.85em}pre{padding:1em;overflow-x:auto}ul,ol{padding-left:1.5em;margin-bottom:1em}#__nb{position:fixed;top:0;left:0;right:0;background:#f9f6f0;border-bottom:1px solid #ddd;padding:8px 20px;font-family:system-ui;font-size:13px;display:flex;align-items:center;gap:12px;z-index:9999}#__nb strong{font-size:13px}</style>
+        </head><body><div id="__nb"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 3.5C6.5 2.5 4 2.3 2 2.8v9.5c2-.5 4.5-.3 6 .7 1.5-1 4-1.2 6-.7V2.8c-2-.5-4.5-.3-6 .7zM8 3.5V13"/></svg> <strong>Reader Mode</strong><span style="opacity:.4">·</span><span style="opacity:.6;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">\${t}</span></div>\${html}</body></html>\`);document.close();
       })();
     `).catch(() => {});
   }
@@ -921,7 +1141,10 @@ function generateErrorPage(code, desc, url) {
     '-109': ['Address unreachable', 'ERR_ADDRESS_UNREACHABLE'],
     '-118': ['Connection timed out', 'ERR_CONNECTION_TIMED_OUT'],
     '-137': ['Network access denied', 'ERR_NETWORK_ACCESS_DENIED'],
-    '-200': ['Certificate error', 'ERR_CERT_COMMON_NAME_INVALID'],
+    '-200': ['Your connection is not private: the certificate does not match this site', 'ERR_CERT_COMMON_NAME_INVALID'],
+    '-201': ['Your connection is not private: the certificate has expired or is not yet valid', 'ERR_CERT_DATE_INVALID'],
+    '-202': ['Your connection is not private: the certificate is not trusted', 'ERR_CERT_AUTHORITY_INVALID'],
+    '-207': ['Your connection is not private: the certificate is invalid', 'ERR_CERT_INVALID'],
     '-501': ['Insecure connection blocked', 'ERR_INSECURE_RESPONSE'],
     '-111': ['The VPN / proxy tunnel could not be opened', 'ERR_TUNNEL_CONNECTION_FAILED'],
     '-120': ['The VPN / proxy server is not responding', 'ERR_SOCKS_CONNECTION_FAILED'],
@@ -931,26 +1154,27 @@ function generateErrorPage(code, desc, url) {
   const [friendly, errName] = msgs[String(code)] || ['This page could not be loaded', desc || 'ERR_FAILED'];
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Page unavailable</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}
-body{background:#13131a;color:#e2e8f0;font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.card{max-width:520px;width:100%;text-align:center}
-.orb{width:72px;height:72px;border-radius:20px;background:linear-gradient(135deg,rgba(239,68,68,.25),rgba(239,68,68,.1));border:1px solid rgba(239,68,68,.3);display:flex;align-items:center;justify-content:center;margin:0 auto 24px}
-h1{font-size:22px;font-weight:700;margin-bottom:8px;color:#f1f5f9}
-.sub{font-size:14px;color:#94a3b8;margin-bottom:6px;line-height:1.6}
-.host{font-size:13px;font-weight:600;color:#818cf8;margin-bottom:24px;word-break:break-all}
-.err{font-size:11px;font-family:monospace;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 14px;color:#64748b;margin-bottom:24px;display:inline-block}
-.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
-button{padding:9px 20px;border-radius:9px;border:1px solid rgba(255,255,255,.12);cursor:pointer;font-size:13px;font-weight:600;font-family:inherit;transition:.15s}
-.primary{background:#818cf8;color:#fff;border-color:#818cf8}.primary:hover{opacity:.88}
-.secondary{background:rgba(255,255,255,.07);color:#94a3b8}.secondary:hover{background:rgba(255,255,255,.12);color:#e2e8f0}
+:root{color-scheme:light dark;--bg:#fff;--txt:#1f1f1f;--muted:#5f6368;--code:#70757a;--acc:#1a73e8;--on-acc:#fff;--bdr:#dadce0}
+@media (prefers-color-scheme:dark){:root{--bg:#202124;--txt:#e8eaed;--muted:#9aa0a6;--code:#9aa0a6;--acc:#8ab4f8;--on-acc:#202124;--bdr:#5f6368}}
+body{background:var(--bg);color:var(--txt);font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:14vh 24px 24px}
+.card{max-width:600px;width:100%}
+.ico{color:var(--muted);margin-bottom:28px}
+h1{font-size:24px;font-weight:500;margin-bottom:14px}
+.sub{color:var(--muted);line-height:1.6;margin-bottom:4px}
+.host{font-weight:600;color:var(--txt)}
+.err{font-size:12px;color:var(--code);margin:18px 0 32px;letter-spacing:.2px}
+.btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+button{padding:8px 22px;border-radius:999px;border:1px solid var(--bdr);cursor:pointer;font-size:14px;font-weight:500;font-family:inherit;background:transparent;color:var(--acc)}
+button:hover{background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.primary{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}.primary:hover{background:color-mix(in srgb,var(--acc) 88%,#000)}
 </style></head><body><div class="card">
-<div class="orb"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="13"/><line x1="16" y1="9" x2="16" y2="17"/><circle cx="16" cy="22" r="1.2" fill="#ef4444" stroke="none"/></svg></div>
-<h1>Page unavailable</h1>
-<div class="sub">${escHtml(friendly)}</div>
-<div class="host">${escHtml(host)}</div>
-<div class="err">Error code: ${escHtml(errName)} (${escHtml(code)})</div>
+<div class="ico"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="15" rx="2"/><line x1="3" y1="8" x2="21" y2="8"/><line x1="9.5" y1="11.5" x2="14.5" y2="16.5"/><line x1="14.5" y1="11.5" x2="9.5" y2="16.5"/></svg></div>
+<h1>This site can’t be reached</h1>
+<div class="sub"><span class="host">${escHtml(host)}</span> — ${escHtml(friendly)}</div>
+<div class="err">${escHtml(errName)} (${escHtml(code)})</div>
 <div class="btns">
-  <button class="primary" onclick="window.__novaErrorBack ? window.__novaErrorBack() : history.back()">← Go Back</button>
-  <button class="secondary" onclick="location.href=${escHtml(JSON.stringify(url))}">↻ Try Again</button>
+  <button onclick="window.__novaErrorBack ? window.__novaErrorBack() : history.back()">Go back</button>
+  <button class="primary" onclick="location.href=${escHtml(JSON.stringify(url))}">Reload</button>
 </div></div></body></html>`;
 }
 
@@ -966,7 +1190,7 @@ const notePrivate = (ctx, tabId, isPrivate) => { if (isPrivate) ctx.privateTabId
 ipcMain.on('tab-created',   (e, { tabId, url, isPrivate, zoom }) => {
   const ctx = getCtx(e.sender); if (!ctx) return;
   notePrivate(ctx, tabId, isPrivate);
-  if (!isNewTabURL(url) && isSafeURL(url)) createView(ctx, tabId, url, zoom);
+  if (!isNewTabURL(url) && isSafeURL(url)) createView(ctx, tabId, url, zoom, { holdPaint: true });
 });
 ipcMain.on('tab-closed',    (e, { tabId }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
@@ -976,7 +1200,7 @@ ipcMain.on('tab-selected',  (e, { tabId, url, isPrivate }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
   notePrivate(ctx, tabId, isPrivate);
   if(isNewTabURL(url)) showView(ctx,null);
-  else { if(!ctx.views.has(tabId)) createView(ctx,tabId,url); showView(ctx,tabId); }
+  else { if(!ctx.views.has(tabId)) createView(ctx,tabId,url,100,{ holdPaint: true }); showView(ctx,tabId); }
 });
 ipcMain.on('navigate', (e, { tabId, url, isPrivate, zoom, holdPaint }) => {
   const ctx=getCtx(e.sender); if(!ctx) return;
@@ -993,7 +1217,7 @@ ipcMain.on('navigate', (e, { tabId, url, isPrivate, zoom, holdPaint }) => {
       v._awaitingPaint = true;
       clearTimeout(v._revealTimer); v._revealTimer = setTimeout(v._reveal, 15000);
     }
-    if(isSafeURL(url)) { v._errorUrl = null; v.webContents.loadURL(url).catch(()=>{}); }
+    if(isSafeURL(url)) { v._errorUrl = null; v.webContents.loadURL(resolveDocURL(url)).catch(()=>{}); }
     showView(ctx,tabId);
   }
 });
@@ -1455,6 +1679,7 @@ ipcMain.handle('set-device-emulation', async (e, { device }) => {
   const preset = DEVICE_PRESETS[device] || DEVICE_PRESETS.desktop;
   const view = ctx.views.get(ctx.activeViewId); if (!view) return { ok: false };
   const wc = view.webContents;
+  view._uaOverride = device !== 'desktop';
 
   try {
     // Use CDP debugger to set device metrics override
@@ -1621,7 +1846,7 @@ ipcMain.on('toggle-caret-browsing', (e) => {
       const on = document.documentElement.classList.contains('caret-browsing');
       if(on) {
         const st = document.createElement('style'); st.id='_caret_style';
-        st.textContent = '* { caret-color: #818cf8 !important; }'; document.head.appendChild(st);
+        st.textContent = '* { caret-color: #1a73e8 !important; }'; document.head.appendChild(st);
       } else {
         document.getElementById('_caret_style')?.remove();
       }
@@ -1823,62 +2048,300 @@ ipcMain.on('split-divider-drag', (e, { ratio }) => {
   repositionView(ctx);
 });
 
-// ── Dialog visibility: hide BrowserView while dialog is showing ──────────────
-// BrowserView surfaces sit above HTML. Hold their last painted frame under a
-// toolbar popup, without moving the page or changing its viewport and scroll.
-async function setPopupVisible(ctx, visible) {
-  if (!!ctx._popupOpen === visible) return;
-  ctx._popupOpen = visible;
-  const revision = ctx._popupRevision = (ctx._popupRevision || 0) + 1;
-  const ui = ctx.mainWindow.webContents;
-  if (!visible) {
-    showView(ctx, ctx.activeViewId);
-    ui.send('popup-frame', { revision, frames: [] });
-    return;
-  }
-  const views = ctx.mainWindow.getBrowserViews().filter(v => !v._awaitingPaint);
-  // capturePage() can hang when the window isn't painting (occluded / just restored):
-  // never let it block the popup.
+// ── Covering the page: toolbar popups and dialogs ─────────────────────────────
+// BrowserView surfaces sit above all HTML. To show HTML on top, the page's last
+// frame is painted into the UI at the same place, THEN the native view is
+// detached. The renderer keeps the popup/dialog hidden until 'popup-detached',
+// so it never animates underneath the page.
+function captureFrames(ctx) {
+  const views = ctx.mainWindow.getBrowserViews().filter(v => !v._awaitingPaint && !v.webContents.isDestroyed());
+  // capturePage() can hang when the window isn't painting (occluded / just restored)
   const capture = view => Promise.race([view.webContents.capturePage(), new Promise(r => setTimeout(() => r(null), 400))])
     .then(img => (img && !img.isEmpty()) ? { bounds: view.getBounds(), image: img.toDataURL() } : null)
     .catch(() => null);
-  const frames = (await Promise.all(views.map(capture))).filter(Boolean);
-  if (ctx.mainWindow.isDestroyed() || revision !== ctx._popupRevision) return;
-  if (!frames.length) {
-    // No preview available: still detach the page so the popup stays visible.
-    // (Closing the popup here made menus flash open and shut.)
-    ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+  return Promise.all(views.map(capture)).then(f => f.filter(Boolean));
+}
+function detachForCover(ctx, revision) {
+  if (ctx.mainWindow.isDestroyed()) return;
+  if (ctx._webauthnHold) return; // a passkey dialog needs the page attached
+  ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+  ctx.mainWindow.webContents.send('popup-detached', { revision });
+}
+async function updateCover(ctx, { instant = false } = {}) {
+  if (ctx.mainWindow.isDestroyed()) return;
+  const covered = !!(ctx._popupOpen || ctx._overlayOpen);
+  const ui = ctx.mainWindow.webContents;
+  if (covered === !!ctx._covered) {
+    // Already covered (e.g. a dialog opened from a popup): the page is already detached
+    if (covered && ctx._coverDetached) ui.send('popup-detached', { revision: ctx._popupRevision });
     return;
   }
+  ctx._covered = covered;
+  ctx._coverDetached = false;
+  const revision = ctx._popupRevision = (ctx._popupRevision || 0) + 1;
+  if (!covered) {
+    showView(ctx, ctx.activeViewId);           // re-attach first…
+    ui.send('popup-frame', { revision, frames: [] }); // …then drop the painted copy
+    return;
+  }
+  if (instant) { ctx._coverDetached = true; detachForCover(ctx, revision); return; }
+  const pre = ctx._prewarm; ctx._prewarm = null;
+  const frames = (pre && Date.now() - pre.at < 900) ? pre.frames : await captureFrames(ctx);
+  if (ctx.mainWindow.isDestroyed() || revision !== ctx._popupRevision) return;
+  if (!frames.length) { ctx._coverDetached = true; detachForCover(ctx, revision); return; }
   ui.send('popup-frame', { revision, frames });
 }
 ipcMain.on('popup-visible', (e, { visible }) => {
-  const ctx = getCtx(e.sender);
-  if (ctx) setPopupVisible(ctx, visible === true);
+  const ctx = getCtx(e.sender); if (!ctx) return;
+  if (!!ctx._popupOpen === (visible === true)) return;
+  ctx._popupOpen = visible === true;
+  updateCover(ctx);
+});
+// Pointer went down on the toolbar: a popup is likely next. Grab the frame now so
+// the popup can appear without waiting for a capture.
+ipcMain.on('popup-prewarm', async e => {
+  const ctx = getCtx(e.sender); if (!ctx || ctx._covered) return;
+  const at = Date.now();
+  const frames = await captureFrames(ctx);
+  if (!ctx._covered && frames.length) ctx._prewarm = { at, frames };
 });
 ipcMain.on('popup-frame-ready', (e, { revision }) => {
   const ctx = getCtx(e.sender);
-  if (!ctx?._popupOpen || revision !== ctx._popupRevision) return;
-  // Wait for the renderer to paint the replacement before detaching native views.
-  ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+  if (!ctx?._covered || revision !== ctx._popupRevision) return;
+  // The renderer has painted the copy: now the native views can go.
+  ctx._coverDetached = true;
+  detachForCover(ctx, revision);
 });
 
-// Full-page dialogs can hide the web surface directly.
+// Dialogs. Opaque full pages (settings) detach at once; dimmed dialogs keep the
+// page visible behind them through the painted copy.
+const OPAQUE_OVERLAYS = new Set(['settings']);
 ipcMain.on('overlay-show', (e, { owner = 'legacy' } = {}) => {
-  const ctx = getCtx(e.sender); if(!ctx) return;
+  const ctx = getCtx(e.sender); if (!ctx) return;
   if (!ctx._overlayOwners) ctx._overlayOwners = new Set();
   ctx._overlayOwners.add(owner);
   ctx._overlayOpen = true;
-  // Detach native surfaces without changing the page viewport or scroll layout.
-  ctx.views.forEach(v => {
-    ctx.mainWindow.removeBrowserView(v);
-  });
+  updateCover(ctx, { instant: OPAQUE_OVERLAYS.has(owner) });
 });
 ipcMain.on('overlay-hide', (e, { owner = 'legacy' } = {}) => {
-  const ctx = getCtx(e.sender); if(!ctx) return;
+  const ctx = getCtx(e.sender); if (!ctx) return;
   ctx._overlayOwners?.delete(owner);
   ctx._overlayOpen = !!ctx._overlayOwners?.size;
-  showView(ctx, ctx.activeViewId);
+  updateCover(ctx);
+});
+
+// ── Nova account OAuth (Supabase PKCE) ────────────────────────────────────────
+// Opens the provider page in a separate sandboxed window and returns the auth code
+// when it redirects back to the UI server's /auth/callback. Only Nova's own
+// Supabase project may start this flow.
+const SUPABASE_AUTH_PREFIX = 'https://rcwomdhphtlfjayxgpas.supabase.co/auth/v1/authorize';
+ipcMain.handle('oauth-window', (e, url) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx || typeof url !== 'string' || !url.startsWith(SUPABASE_AUTH_PREFIX + '?')) return null;
+  const callback = `${uiServer?.origin || 'http://localhost:47531'}/auth/callback`;
+  return new Promise(resolve => {
+    let done = false;
+    const authWin = new BrowserWindow({
+      width: 520, height: 700, parent: ctx.mainWindow, modal: true, show: false,
+      title: 'Sign in to Nova', autoHideMenuBar: true, backgroundColor: '#ffffff',
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true,
+                        partition: ctx.isPrivate ? `oauth:${Date.now()}` : 'persist:nova-oauth' },
+    });
+    installSessionHooks(authWin.webContents.session);
+    authWin.webContents.setUserAgent(CHROME_UA);
+    authWin.webContents.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
+      if (isMainFrame) authWin.webContents.setUserAgent(isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA);
+    });
+    const finish = result => {
+      if (done) return; done = true; resolve(result);
+      if (!authWin.isDestroyed()) authWin.destroy();
+    };
+    const check = (event, target) => {
+      if (!target || !target.startsWith(callback)) return;
+      event?.preventDefault?.();
+      const u = new URL(target);
+      const code = u.searchParams.get('code');
+      const error = u.searchParams.get('error_description') || u.searchParams.get('error');
+      finish(code ? { code } : { error: error || 'Sign-in did not complete' });
+    };
+    authWin.webContents.on('will-redirect', check);
+    authWin.webContents.on('will-navigate', check);
+    authWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    authWin.on('closed', () => finish(null));
+    authWin.once('ready-to-show', () => authWin.show());
+    authWin.loadURL(url).catch(() => finish({ error: 'Could not open the sign-in page' }));
+  });
+});
+
+// ── Page overlay: Live cursors, the AI cursor and pointer capture ─────────────
+// The overlay lives in preload-page.js (isolated world), so page scripts can't
+// read or fake it. Pointer capture only runs while this window is in a Live session.
+// A shortcut the page did not handle (preload-page.js) → Nova's UI
+ipcMain.on('page-shortcut', (e, k) => {
+  const o = findViewOwner(e.sender);
+  if (!o || !k || typeof k.key !== 'string' || o.ctx.mainWindow.isDestroyed()) return;
+  o.ctx.mainWindow.webContents.send('forward-key', {
+    key: k.key, code: String(k.code || ''), ctrl: !!k.ctrl, meta: !!k.meta, shift: !!k.shift, alt: !!k.alt, tabId: o.tabId,
+  });
+});
+// ── Passkeys / WebAuthn ───────────────────────────────────────────────────────
+// Windows shows its passkey dialog (Windows Hello, security key, phone) for the
+// window that holds the page. A page Nova has detached — under a toolbar popup
+// or one of Nova's own prompts — has no window, so the request just hangs
+// ("Waiting for input from browser interaction" on GitHub). preload-page.js
+// reports each request; for its duration the page is attached, in front and
+// focused, as in Chrome. Nova's prompt (if any) comes back afterwards.
+ipcMain.handle('webauthn-state', (e, on) => {
+  const o = findViewOwner(e.sender);
+  if (!o || o.ctx.mainWindow.isDestroyed()) return false;
+  const { ctx, tabId, v } = o;
+  const win = ctx.mainWindow;
+  if (on === true) {
+    // Background tabs can't ask (Chrome refuses those too)
+    if (ctx.activeViewId !== tabId && ctx.splitSecondaryId !== tabId) return false;
+    ctx._webauthnHold = (ctx._webauthnHold || 0) + 1;
+    if (ctx._popupOpen) win.webContents.send('close-browser-popups');
+    if (!win.getBrowserViews().includes(v)) win.addBrowserView(v);
+    try { win.setTopBrowserView(v); } catch {}
+    v.setBounds(getContentBounds(ctx, ctx.splitActive ? (tabId === ctx.splitSecondaryId ? 'right' : 'left') : 'full'));
+    if (win.isMinimized()) win.restore();
+    win.focus(); v.webContents.focus();
+    return true;
+  }
+  ctx._webauthnHold = Math.max(0, (ctx._webauthnHold || 1) - 1);
+  if (!ctx._webauthnHold) {
+    // Re-evaluate: a Nova dialog that is still open covers the page again
+    ctx._covered = false; ctx._coverDetached = false;
+    if (ctx._overlayOpen || ctx._popupOpen) updateCover(ctx); else repositionView(ctx);
+  }
+  return true;
+});
+function findViewOwner(sender) {
+  for (const ctx of windowContexts.values())
+    for (const [tabId, v] of ctx.views) if (v.webContents === sender) return { ctx, tabId, v };
+  return null;
+}
+const clampNum = (n, lo, hi) => Math.min(hi, Math.max(lo, Number(n) || 0));
+ipcMain.on('live-pointer', (e, p) => {
+  const o = findViewOwner(e.sender);
+  if (!o || !o.ctx.livePointer || !p || typeof p !== 'object' || o.ctx.mainWindow.isDestroyed()) return;
+  o.ctx.mainWindow.webContents.send('live-pointer', {
+    tabId: o.tabId, x: clampNum(p.x, 0, 1), y: clampNum(p.y, 0, 1), docY: clampNum(p.docY, 0, 1e7),
+    click: !!p.click, url: o.v.webContents.getURL(),
+  });
+});
+ipcMain.handle('live-capture-state', e => !!findViewOwner(e.sender)?.ctx.livePointer);
+ipcMain.on('live-capture', (e, on) => {
+  const ctx = getCtx(e.sender); if (!ctx) return;
+  ctx.livePointer = !!on;
+  ctx.views.forEach(v => { try { v.webContents.send('nova-live-capture', !!on); } catch {} });
+});
+ipcMain.on('page-overlay', (e, { tabId, msg } = {}) => {
+  const v = getCtx(e.sender)?.views.get(tabId);
+  if (v && msg && typeof msg === 'object') { try { v.webContents.send('nova-overlay', msg); } catch {} }
+});
+
+// ── AI browser control (agent.js) ─────────────────────────────────────────────
+// The renderer only enables this after the user turned it on in Settings and
+// approved the plan. Main still enforces the hard rules: no typing into password
+// or payment fields, and risky clicks come back as needsConfirm.
+const AGENT_WORLD = 1337;
+const AGENT_SNAPSHOT = `(() => {
+  const refs = window.__novaRefs = [];
+  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true]';
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    if (out.length >= 160) break;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const label = (el.getAttribute('aria-label') || el.innerText || (type === 'password' ? '' : el.value) || el.placeholder || el.title || el.alt || el.name || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+    const sensitive = type === 'password' || /cc-|card|cvc|cvv|iban|ssn|security.?code/i.test((el.autocomplete || '') + ' ' + (el.name || '') + ' ' + (el.id || ''));
+    refs.push(el);
+    out.push({ ref: refs.length - 1, tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || '', type, label,
+               href: el.href ? String(el.href).slice(0, 160) : '', sensitive });
+  }
+  const text = (document.body ? document.body.innerText : '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').slice(0, 5000);
+  return { url: location.href, title: document.title, elements: out, text,
+           scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, viewportHeight: innerHeight };
+})()`;
+const agentLocate = ref => `(() => {
+  const el = (window.__novaRefs || [])[${Number(ref) | 0}];
+  if (!el || !el.isConnected) return null;
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const r = el.getBoundingClientRect();
+  const type = (el.getAttribute('type') || '').toLowerCase();
+  const sensitive = type === 'password' || /cc-|card|cvc|cvv|iban|ssn|security.?code/i.test((el.autocomplete || '') + ' ' + (el.name || '') + ' ' + (el.id || ''));
+  const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.title || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+  const submits = type === 'submit' || (el.tagName === 'BUTTON' && !!el.form && (type || 'submit') === 'submit');
+  const risky = submits || /\\b(buy|pay|checkout|purchase|order|place order|delete|remove|send|post|publish|submit|confirm|transfer|subscribe|sign up|unsubscribe)\\b/i.test(label);
+  const editable = el.matches('input,textarea,[contenteditable=""],[contenteditable=true]');
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, sensitive, risky, label, editable };
+})()`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function agentPoint(v, x, y, click) {
+  v.webContents.send('nova-overlay', { type: 'ai-move', x, y });
+  await sleep(520);
+  if (!click) return;
+  const z = v.webContents.getZoomFactor() || 1;
+  const X = Math.round(x * z), Y = Math.round(y * z);
+  v.webContents.sendInputEvent({ type: 'mouseMove', x: X, y: Y });
+  v.webContents.sendInputEvent({ type: 'mouseDown', x: X, y: Y, button: 'left', clickCount: 1 });
+  v.webContents.sendInputEvent({ type: 'mouseUp', x: X, y: Y, button: 'left', clickCount: 1 });
+  v.webContents.send('nova-overlay', { type: 'ai-click', x, y });
+}
+const AGENT_KEYS = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End', 'Space']);
+ipcMain.handle('agent-snapshot', async (e, { tabId } = {}) => {
+  const v = getCtx(e.sender)?.views.get(tabId);
+  if (!v) return { error: 'This tab has no web page to control. Open a site first.' };
+  try { return await v.webContents.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: AGENT_SNAPSHOT }]); }
+  catch (err) { return { error: 'Could not read this page: ' + err.message }; }
+});
+ipcMain.handle('agent-act', async (e, { tabId, action } = {}) => {
+  const v = getCtx(e.sender)?.views.get(tabId);
+  if (!v || !action) return { ok: false, error: 'No page to act on' };
+  const wc = v.webContents;
+  try {
+    if (action.type === 'click' || action.type === 'type') {
+      const el = await wc.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: agentLocate(action.ref) }]);
+      if (!el) return { ok: false, error: `Element ${action.ref} is gone. Take a new look at the page.` };
+      if (action.type === 'type') {
+        if (el.sensitive) return { ok: false, blocked: true, error: 'Nova AI never types into password or payment fields. Fill that in yourself.' };
+        if (!el.editable) return { ok: false, error: `Element ${action.ref} is not a text field` };
+        await agentPoint(v, el.x, el.y, true);
+        await sleep(80);
+        if (action.clear !== false) await wc.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: `(() => { const el = document.activeElement; if (el && el.select) el.select(); else document.execCommand('selectAll'); })()` }]);
+        await wc.insertText(String(action.text || '').slice(0, 2000));
+        return { ok: true };
+      }
+      if (el.risky && !action.confirmed) return { ok: false, needsConfirm: true, label: el.label || 'this button' };
+      await agentPoint(v, el.x, el.y, true);
+      return { ok: true };
+    }
+    if (action.type === 'press') {
+      const key = String(action.key || '');
+      if (!AGENT_KEYS.has(key)) return { ok: false, error: 'Unsupported key ' + key };
+      const keyCode = key === 'Space' ? ' ' : key;
+      if (key === 'Enter' && !action.confirmed) {
+        const inForm = await wc.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: `!!(document.activeElement && document.activeElement.form && !/search/i.test((document.activeElement.type||'')+(document.activeElement.name||'')+(document.activeElement.form.getAttribute('role')||'')+(document.activeElement.form.action||'')))` }]);
+        if (inForm) return { ok: false, needsConfirm: true, label: 'submit this form with Enter' };
+      }
+      wc.sendInputEvent({ type: 'keyDown', keyCode });
+      if (key === 'Space') wc.sendInputEvent({ type: 'char', keyCode: ' ' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode });
+      return { ok: true };
+    }
+    if (action.type === 'scroll') {
+      const dir = action.direction === 'up' ? -1 : 1;
+      await wc.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: `window.scrollBy({ top: ${dir} * Math.round(innerHeight * 0.8), behavior: 'smooth' })` }]);
+      await sleep(450);
+      return { ok: true };
+    }
+    if (action.type === 'cursor-hide') { wc.send('nova-overlay', { type: 'ai-hide' }); return { ok: true }; }
+    return { ok: false, error: 'Unknown action ' + action.type };
+  } catch (err) { return { ok: false, error: err.message }; }
 });
 
 ipcMain.handle('ai-request', (e, request) => {
@@ -1913,6 +2376,14 @@ ipcMain.on('panel-open',  (e, { height }) => {
 ipcMain.on('panel-close', (e) => {
   const ctx = getCtx(e.sender); if(!ctx) return;
   ctx.panelExtraTop = 0;
+  repositionView(ctx);
+});
+ipcMain.on('page-insets', (e, { top = 0, bottom = 0 } = {}) => {
+  const ctx = getCtx(e.sender); if (!ctx) return;
+  const clamp = v => Math.max(0, Math.min(400, Math.round(Number(v) || 0)));
+  const next = { top: clamp(top), bottom: clamp(bottom) };
+  if (ctx.autoInset && ctx.autoInset.top === next.top && ctx.autoInset.bottom === next.bottom) return;
+  ctx.autoInset = next;
   repositionView(ctx);
 });
 ipcMain.on('resize-view',    (e, { extraTop }) => { const ctx=getCtx(e.sender); if(!ctx) return; ctx.viewExtraTop=extraTop||0; repositionView(ctx); });
