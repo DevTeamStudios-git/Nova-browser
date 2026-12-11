@@ -11,9 +11,20 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 // Nova presents itself as Firefox, which has no navigator.userAgentData at all.
 try {
   webFrame.executeJavaScript(`(() => { try {
-    if (!('userAgentData' in navigator)) return;
+    if (location.hostname !== 'accounts.google.com' && !('userAgentData' in navigator)) return;
     if (location.hostname === 'accounts.google.com') {
-      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true });
+      // Nova presents itself as Firefox here (see main.js): match what Firefox exposes
+      const def = (obj, k, v) => { try { Object.defineProperty(obj, k, { get: () => v, configurable: true }); } catch {} };
+      const ffPlat = /Win/.test(navigator.platform) ? 'Windows NT 10.0; Win64; x64' : /Mac/.test(navigator.platform) ? 'Macintosh; Intel Mac OS X 10.15' : 'X11; Linux x86_64';
+      def(Navigator.prototype, 'userAgent', 'Mozilla/5.0 (' + ffPlat + '; rv:133.0) Gecko/20100101 Firefox/133.0');
+      def(Navigator.prototype, 'appVersion', '5.0 (' + (/Win/.test(navigator.platform) ? 'Windows' : /Mac/.test(navigator.platform) ? 'Macintosh' : 'X11') + ')');
+      def(Navigator.prototype, 'userAgentData', undefined);
+      def(Navigator.prototype, 'vendor', '');
+      def(Navigator.prototype, 'productSub', '20100101');
+      def(Navigator.prototype, 'oscpu', ffPlat.replace('Macintosh; ', ''));
+      def(Navigator.prototype, 'buildID', '20181001000000');
+      try { delete window.chrome; } catch {}
+      try { Object.defineProperty(window, 'chrome', { get: () => undefined, configurable: true }); } catch {}
       return;
     }
     const uad = navigator.userAgentData;

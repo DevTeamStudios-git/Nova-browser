@@ -318,7 +318,7 @@ html[data-theme="light"]{
 
 /* News & Weather */
 #nt-weather-row{display:flex;align-items:center;gap:10px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid rgba(var(--ink-rgb),.07)}
-#nt-weather-icon{font-size:28px;line-height:1}
+#nt-weather-icon{width:28px;height:28px;line-height:0;flex-shrink:0;color:var(--txtd)}
 #nt-weather-info{flex:1}
 #nt-weather-temp{font-size:20px;font-weight:600;color:var(--txt);line-height:1.1}
 #nt-weather-desc{font-size:11px;color:rgba(var(--ink-rgb),.45);margin-top:2px}
@@ -4713,7 +4713,7 @@ async function _fetchWeather(){
   try{
     const cached=JSON.parse(localStorage.getItem('novaWeatherCache')||'null');
     if(cached && (Date.now()-cached.ts)<1800000){ // 30 min cache
-      icon.innerHTML=String(cached.icon||'').startsWith('<svg')?cached.icon:NI.partly; temp.textContent=cached.temp; desc.textContent=cached.desc;
+      icon.innerHTML=niSvg(NI_PATHS[cached.icon]?cached.icon:'partly',28); temp.textContent=cached.temp; desc.textContent=cached.desc;
     }
   }catch(e){}
 
@@ -4731,19 +4731,19 @@ async function _fetchWeather(){
         const wdesc=(cur.weatherDesc?.[0]?.value||'').toLowerCase();
         const hr=new Date().getHours();
         const night=hr<6||hr>20;
-        // Pick emoji
-        let ico=NI.partly;
-        if(wdesc.includes('thunder'))ico=NI.storm;
-        else if(wdesc.includes('snow')||wdesc.includes('blizzard'))ico=NI.snow;
-        else if(wdesc.includes('rain')||wdesc.includes('drizzle'))ico=NI.rain;
-        else if(wdesc.includes('fog')||wdesc.includes('mist'))ico=NI.fog;
-        else if(wdesc.includes('cloud')&&wdesc.includes('overcast'))ico=NI.cloud;
-        else if(wdesc.includes('cloud'))ico=NI.partly;
-        else if(wdesc.includes('clear')||wdesc.includes('sunny'))ico=night?NI.moon:NI.sun;
+        // Pick the icon (a name from NI_PATHS)
+        let ico='partly';
+        if(wdesc.includes('thunder'))ico='storm';
+        else if(wdesc.includes('snow')||wdesc.includes('blizzard'))ico='snow';
+        else if(wdesc.includes('rain')||wdesc.includes('drizzle'))ico='rain';
+        else if(wdesc.includes('fog')||wdesc.includes('mist'))ico='fog';
+        else if(wdesc.includes('overcast'))ico='cloud';
+        else if(wdesc.includes('cloud'))ico='partly';
+        else if(wdesc.includes('clear')||wdesc.includes('sunny'))ico=night?'moon':'sun';
         const tempStr=`${c}°C`;
         const descStr=(cur.weatherDesc?.[0]?.value||'')+ ` · Feels ${feels}°`;
-        icon.textContent=ico; temp.textContent=tempStr; desc.textContent=descStr;
-        try{localStorage.setItem('novaWeatherCache',JSON.stringify({ico,temp:tempStr,desc:descStr,ts:Date.now()}));}catch(e){}
+        icon.innerHTML=niSvg(ico,28); temp.textContent=tempStr; desc.textContent=descStr;
+        try{localStorage.setItem('novaWeatherCache',JSON.stringify({icon:ico,temp:tempStr,desc:descStr,ts:Date.now()}));}catch(e){}
         // Area name
         const area=data.nearest_area?.[0];
         if(area){

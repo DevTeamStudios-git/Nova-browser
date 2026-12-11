@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "notes": "Nova Browser 1.3.0\n• Menus, prompts and dialogs always appear above the page\n• Pages load like Chrome: the current page stays until the next one is ready\n• Passkeys work (Windows Hello, security keys, phone)\n• Google and other sign-ins recognise Nova as a secure browser\n• Built-in PDF editor (text, drawing, highlight, images) and text editor for local files\n• Chrome-style shortcuts, mouse buttons, link status bubble and richer right-click menu\n• Safer HTTPS: invalid certificates are blocked\n• Refreshed design: no more emojis or purple accents",
+  "version": "1.3.1",
+  "notes": "Nova Browser 1.3.1\n• Fixed: pages that redirect to Google sign-in (YouTube, Gmail…) reloading endlessly\n• Fixed: Google sign-in saying \"This browser or app may not be secure\"\n• Fixed: weather widget showing code instead of an icon",
   "downloadUrl": "https://github.com/DevTeamStudios-git/Nova-browser/releases/latest",
   "minVersion": "0.5.0",
   "releaseDate": "2026-12-11"

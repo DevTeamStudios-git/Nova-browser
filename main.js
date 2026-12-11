@@ -188,7 +188,19 @@ const FIREFOX_UA = process.platform === 'darwin'
   : process.platform === 'linux'
   ? 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
   : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
+// Note: the UA string is never changed mid-navigation — Chromium restarts the
+// navigation when it does (redirect loops). Headers (below) and the page's own
+// view of navigator (preload-page.js) carry the Firefox identity instead.
 const isGoogleSignIn = url => { try { return new URL(url).hostname === 'accounts.google.com'; } catch { return false; } };
+// Every request a Google sign-in page makes must carry the same identity as the
+// page itself (Google compares them), so decide by the page, not only the URL.
+function wantsFirefoxIdentity(details) {
+  if (isGoogleSignIn(details.url)) return true;
+  try {
+    const wc = details.webContentsId != null && require('electron').webContents.fromId(details.webContentsId);
+    return !!(wc && !wc.isDestroyed() && isGoogleSignIn(wc.getURL()));
+  } catch { return false; }
+}
 
 // ── Session hooks ─────────────────────────────────────────────────────────────
 // Electron keeps ONE listener per webRequest event per session: registering a
@@ -224,7 +236,7 @@ function installSessionHooks(ses) {
     const h = { ...details.requestHeaders };
     // Strip Electron from the UA (keeps per-tab overrides such as device emulation)
     h['User-Agent'] = h['User-Agent'] ? h['User-Agent'].replace(/\s*Electron\/[\d.]+/g, '') : CHROME_UA;
-    if (isGoogleSignIn(details.url)) {
+    if (wantsFirefoxIdentity(details)) {
       h['User-Agent'] = FIREFOX_UA;
       for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
     } else {
@@ -674,11 +686,6 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   view.webContents.on('update-target-url', (_e, u) => {
     if (!view.webContents.isDestroyed()) view.webContents.send('nova-link-bubble', u || '');
   });
-  view.webContents.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
-    if (!isMainFrame || view._uaOverride) return; // device emulation owns the UA
-    const want = isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA;
-    if (view.webContents.getUserAgent() !== want) view.webContents.setUserAgent(want);
-  });
   if (view._awaitingPaint) view._revealTimer = setTimeout(reveal, 15000); // never hold forever
   view.webContents.on('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
   view.webContents.on('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
@@ -946,9 +953,6 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     child.setMenuBarVisibility(false);
     const cwc = child.webContents;
     cwc.setUserAgent(CHROME_UA);
-    cwc.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
-      if (isMainFrame) cwc.setUserAgent(isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA);
-    });
     cwc.setWindowOpenHandler(({ url }) => { send('open-url-new-tab', { url }); return { action: 'deny' }; });
     cwc.on('certificate-error', (event, url, error, cert, callback) => {
       let host = ''; try { host = new URL(url).hostname; } catch {}
@@ -2145,13 +2149,12 @@ ipcMain.handle('oauth-window', (e, url) => {
       width: 520, height: 700, parent: ctx.mainWindow, modal: true, show: false,
       title: 'Sign in to Nova', autoHideMenuBar: true, backgroundColor: '#ffffff',
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true,
+                        // Same page script as tabs: gives Google's sign-in page a consistent identity
+                        preload: path.join(__dirname, 'preload-page.js'),
                         partition: ctx.isPrivate ? `oauth:${Date.now()}` : 'persist:nova-oauth' },
     });
     installSessionHooks(authWin.webContents.session);
     authWin.webContents.setUserAgent(CHROME_UA);
-    authWin.webContents.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
-      if (isMainFrame) authWin.webContents.setUserAgent(isGoogleSignIn(navUrl) ? FIREFOX_UA : CHROME_UA);
-    });
     const finish = result => {
       if (done) return; done = true; resolve(result);
       if (!authWin.isDestroyed()) authWin.destroy();
