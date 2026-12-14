@@ -139,7 +139,9 @@ function createMcp(nova) {
     if (url.pathname !== '/mcp') return deny(res, 404, 'Not found');
     const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1]?.trim();
     const client = settings.clientForToken(token);
-    if (!client) return deny(res, 401, 'Missing or unknown Nova token. Create one in Nova: Settings → AI Assistant → AI apps.', { 'WWW-Authenticate': 'Bearer realm="Nova"' });
+    if (!client) return deny(res, 401, token
+      ? 'This Nova does not know this key: it was removed, or made by another Nova install or profile. In the running Nova, open Settings → AI Assistant → AI apps, click "Connect an app" and use the new key.'
+      : 'No Nova key was sent. Create one in Nova: Settings → AI Assistant → AI apps → Connect an app.', { 'WWW-Authenticate': 'Bearer realm="Nova"' });
     if (req.method !== 'POST') return deny(res, 405, 'Method not allowed', { Allow: 'POST' });
     settings.touchClient(client);
     let body;

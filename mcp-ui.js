@@ -92,6 +92,7 @@
     for (const el of policyEls) el.value = s.policy[el.dataset.mcpPolicy];
     listEl.replaceChildren(...(s.clients.length ? s.clients.map(c => h('div', { class: 'sp-mcp-client' },
       h('span', { class: 'sp-mcp-client-name', text: c.name }),
+      c.hint ? h('code', { class: 'sp-mcp-client-key', text: c.hint + '…' }) : null,
       h('span', { class: 'sp-mcp-client-when', text: c.lastUsed ? t('Last used {when}', { when: new Date(c.lastUsed).toLocaleString() }) : t('Never used') }),
       h('button', { class: 'sp-btn', text: t('Remove'), onclick: async () => { render(await bridge.mcp('mcp-remove-client', { id: c.id })); } }))) :
       [h('div', { class: 'sp-mcp-empty', text: t('No app connected yet') })]));

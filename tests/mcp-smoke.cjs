@@ -66,6 +66,9 @@ app.whenReady().then(async () => {
   assert.equal(status.running, true, status.error);
   const added = await ui(`novaBridge.mcp('mcp-add-client', { name: 'Test app' })`);
   assert.match(added.token, /^nova_/);
+  assert.equal(added.status.clients[0].hint, added.token.slice(0, 9), 'the list shows the start of the key');
+  await ui('NovaMcp.refresh()');
+  await until(() => ui(`[...document.querySelectorAll('.sp-mcp-client-key')].some(k => k.textContent === ${JSON.stringify(added.token.slice(0, 9) + '…')})`), 'the key hint in Settings');
   assert.ok(!JSON.stringify(added.status).includes(added.token), 'the token is not kept in status');
   assert.ok(!fs.readFileSync(path.join(app.getPath('userData'), 'mcp.json'), 'utf8').includes(added.token), 'only a hash of the token is stored');
   const endpoint = `http://127.0.0.1:${mcpPort}/mcp`;

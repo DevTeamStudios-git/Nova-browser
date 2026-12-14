@@ -53,7 +53,8 @@ function createSettings(file) {
     addClient(name) {
       const clean = String(name || '').trim().slice(0, 40) || 'AI app';
       const token = 'nova_' + crypto.randomBytes(32).toString('base64url');
-      const client = { id: crypto.randomUUID(), name: clean, tokenHash: hashToken(token), created: Date.now(), lastUsed: null };
+      // The first characters of the key are kept so the user can tell which app config uses which key.
+      const client = { id: crypto.randomUUID(), name: clean, tokenHash: hashToken(token), hint: token.slice(0, 9), created: Date.now(), lastUsed: null };
       data.clients.push(client); save();
       return { client: publicClient(client), token };
     },
@@ -76,6 +77,6 @@ function createSettings(file) {
     },
   };
 }
-const publicClient = c => ({ id: c.id, name: c.name, created: c.created, lastUsed: c.lastUsed });
+const publicClient = c => ({ id: c.id, name: c.name, hint: c.hint || '', created: c.created, lastUsed: c.lastUsed });
 
 module.exports = { createSettings, ACTION_TYPES, DEFAULT_PORT, hashToken };
