@@ -49,8 +49,9 @@ private Realtime channel. Only URLs, tab titles and pointer positions are shared
 
 **Site permissions**: sites must ask before using the camera, microphone, location,
 notifications, clipboard reading, screen capture or an app on your computer. Nova
-asks you in its own prompt (Block is the default) and remembers the answer per site
-unless you untick "Remember for this site"; private windows never save one. Change
+asks in a bubble under the address bar's lock, like Chrome and Edge. Allow and Block
+are remembered per site; closing the bubble, leaving the page or closing the tab
+decides nothing. Private windows never save a decision. Change
 or reset decisions in the site's Site settings. USB, HID, serial and Bluetooth
 devices are refused for now.
 

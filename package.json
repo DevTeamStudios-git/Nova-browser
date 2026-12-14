@@ -40,6 +40,8 @@
       "agent.js",
       "agent-guard.js",
       "site-permissions.js",
+      "permission-prompt.html",
+      "preload-prompt.js",
       "auth-confirmed.html",
       "storage-migration.html",
       "doc-viewer.html"

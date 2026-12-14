@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPermissionManager, promptOptions, settingIds } = require('../site-permissions');
+const { createPermissionManager, promptOptions, promptText, settingIds } = require('../site-permissions');
 
 function setup({ answer = { allow: false, remember: true }, canRemember = true } = {}) {
   const saved = {};
@@ -64,4 +64,14 @@ test('the prompt defaults to Block and speaks the interface language', () => {
   assert.match(o.detail, /Mikrofon/);
   assert.deepEqual([o.defaultId, o.cancelId, o.buttons[1]], [0, 0, 'Erlauben']);
   assert.equal(promptOptions({ host: 'x', ids: ['geolocation'], lang: 'en', canRemember: false }).checkboxLabel, undefined);
+});
+
+test('the bubble text splits around the site name and capitalises each feature', () => {
+  const fr = promptText({ ids: ['camera', 'geolocation'], lang: 'fr' });
+  assert.deepEqual([fr.before, fr.after, fr.allow, fr.block], ['', ' souhaite', 'Autoriser', 'Bloquer']);
+  assert.deepEqual(fr.items.map(i => i.label), ['Utiliser votre caméra', 'Connaître votre position']);
+  const ja = promptText({ ids: ['notifications'], lang: 'ja' });
+  assert.equal(ja.before, '');
+  assert.match(ja.after, /^ が/);
+  assert.equal(promptText({ ids: ['mystery'], lang: 'zz' }).items[0].id, 'external', 'unknown features fall back safely');
 });

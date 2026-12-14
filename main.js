@@ -522,7 +522,7 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   });
   win.on('maximize',   () => win.webContents.send('win-state', { maximized: true  }));
   win.on('unmaximize', () => win.webContents.send('win-state', { maximized: false }));
-  win.on('closed',     () => { ctx.views.forEach(closeView); ctx.views.clear(); windowContexts.delete(wcId); });
+  win.on('closed',     () => { ctx.prompt?.done('dismiss'); if (ctx.promptView) closeView(ctx.promptView); ctx.views.forEach(closeView); ctx.views.clear(); windowContexts.delete(wcId); });
 
   // UA, tracker blocking, HTTPS-only, GPC rules for this session (one listener per event)
   installSessionHooks(privSes);
@@ -622,6 +622,7 @@ function repositionView(ctx) {
   // Minimized windows report a tiny/zero size — laying out now would collapse the page
   if (ctx.mainWindow.isMinimized()) return;
   sendPageArea(ctx);
+  updatePrompt(ctx);
   // Pages are detached while an overlay/dialog/toolbar popup is showing
   // (except during a passkey request — see 'webauthn-state')
   if ((ctx._overlayOpen || ctx._popupOpen) && !ctx._webauthnHold) return;
@@ -1074,6 +1075,7 @@ function showView(ctx, id) {
     attachView(ctx.mainWindow, sv);
     placeView(ctx, sv, 'right');
   }
+  updatePrompt(ctx);
 }
 function destroyView(ctx, id) {
   const v = ctx.views.get(id);
@@ -1820,6 +1822,13 @@ function installPermissions(ses) {
   const manager = sitePermissions.createPermissionManager({
     store, canRemember: persistent,
     ask: async ({ webContents, host, ids, canRemember }) => {
+      // Tabs get Nova's bubble under the address bar; other pages (sidebar apps,
+      // sign-in windows) fall back to a native dialog.
+      const owner = findViewOwner(webContents);
+      if (owner && !owner.ctx.mainWindow.isDestroyed()) {
+        const choice = await askInBubble(owner.ctx, owner.tabId, webContents, { host, ids });
+        return { allow: choice === 'allow', remember: choice !== 'dismiss' };
+      }
       const win = windowForContents(webContents);
       if (!win || win.isDestroyed()) return { allow: false };
       let lang = 'en';
@@ -1836,6 +1845,95 @@ function installPermissions(ses) {
   ses.setDevicePermissionHandler?.(() => false); // no USB/HID/serial/Bluetooth chooser yet
 }
 app.on('session-created', installPermissions);
+
+// ── Permission bubble ─────────────────────────────────────────────────────────
+// Like Chrome/Edge: a bubble hangs under the address bar's lock while the tab that
+// asked is on screen. It is its own view above the page, so the page can neither
+// see it nor click it. Close (×), Esc, navigating away or closing the tab dismiss
+// it without saving a decision; Allow and Block are remembered for the site.
+const PROMPT_MARGIN = 18;          // room for the bubble's shadow
+const PROMPT_WIDTH = 360 + PROMPT_MARGIN * 2;
+let promptSeq = 0;
+function getPromptView(ctx) {
+  if (ctx.promptView && !ctx.promptView.webContents.isDestroyed()) return ctx.promptView;
+  const v = new WebContentsView({ webPreferences: {
+    preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false,
+    sandbox: true, webSecurity: true, session: session.fromPartition('nova-prompt'),
+  } });
+  v.setBackgroundColor('#00000000');
+  v._height = 200;
+  v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  v.webContents.on('will-navigate', e => e.preventDefault());
+  v._ready = new Promise(r => v.webContents.once('did-finish-load', r));
+  v.webContents.loadFile(path.join(__dirname, 'permission-prompt.html'));
+  ctx.promptView = v;
+  return v;
+}
+const LOCK_ANCHOR = `(() => { const r = document.getElementById('lockbtn')?.getBoundingClientRect();
+  return r && r.width ? { x: Math.round(r.left), y: Math.round(r.bottom) } : null; })()`;
+function promptBounds(ctx) {
+  const v = ctx.promptView;
+  const [w, h] = ctx.mainWindow.getContentSize();
+  const page = getContentBounds(ctx, 'full', { auto: false });
+  const a = ctx._promptAnchor || { x: page.x + 8, y: page.y };
+  const x = Math.max(0, Math.min(a.x - PROMPT_MARGIN - 4, w - PROMPT_WIDTH));
+  const y = Math.max(0, a.y);
+  return { x, y, width: Math.min(PROMPT_WIDTH, w), height: Math.max(0, Math.min(v._height, h - y)) };
+}
+function updatePrompt(ctx) {
+  const v = ctx.promptView;
+  if (!v || v.webContents.isDestroyed() || ctx.mainWindow.isDestroyed()) return;
+  const p = ctx.prompt;
+  const visible = !!p && !ctx._covered && !ctx.mainWindow.isMinimized()
+    && (ctx.activeViewId === p.tabId || (ctx.splitActive && ctx.splitSecondaryId === p.tabId));
+  if (!visible) { detachView(ctx.mainWindow, v); return; }
+  attachView(ctx.mainWindow, v); // on top of the pages
+  v.setBounds(promptBounds(ctx));
+  // The lock moves with the layout (vertical tabs, compact mode, fullscreen)
+  ctx.mainWindow.webContents.executeJavaScript(LOCK_ANCHOR).then(a => {
+    if (JSON.stringify(a) === JSON.stringify(ctx._promptAnchor)) return;
+    ctx._promptAnchor = a;
+    if (ctx.prompt === p && !v.webContents.isDestroyed()) v.setBounds(promptBounds(ctx));
+  }, () => {});
+}
+function askInBubble(ctx, tabId, wc, { host, ids }) {
+  const id = ++promptSeq;
+  return new Promise(resolve => {
+    const onNavigate = e => { if (e.isMainFrame && !e.isSameDocument) done('dismiss'); };
+    const onGone = () => done('dismiss');
+    function done(choice) {
+      if (ctx.prompt?.id !== id) return;
+      ctx.prompt = null;
+      if (!wc.isDestroyed()) { wc.removeListener('did-start-navigation', onNavigate); wc.removeListener('destroyed', onGone); }
+      updatePrompt(ctx);
+      resolve(choice);
+    }
+    ctx.prompt = { id, tabId, host, ids, done };
+    wc.on('did-start-navigation', onNavigate);
+    wc.once('destroyed', onGone);
+    const view = getPromptView(ctx);
+    view._ready.then(async () => {
+      let ui = { theme: 'dark', lang: 'en' };
+      try { ui = await ctx.mainWindow.webContents.executeJavaScript('({ theme: document.documentElement.dataset.theme, lang: window.novaI18n?.getLanguage?.() || "en" })'); } catch {}
+      if (ctx.prompt?.id !== id || view.webContents.isDestroyed()) return;
+      view.webContents.send('permission-prompt-show', { id, host, theme: ui.theme, private: isPrivateTab(ctx, tabId),
+        text: sitePermissions.promptText({ ids, lang: ui.lang }) });
+      updatePrompt(ctx);
+    });
+  });
+}
+const promptOwner = sender => [...windowContexts.values()].find(c => c.promptView?.webContents === sender);
+ipcMain.on('permission-prompt-answer', (e, { id, choice } = {}) => {
+  const ctx = promptOwner(e.sender);
+  if (!ctx?.prompt || ctx.prompt.id !== id || !['allow', 'block', 'dismiss'].includes(choice)) return;
+  ctx.prompt.done(choice);
+});
+ipcMain.on('permission-prompt-resize', (e, { height } = {}) => {
+  const ctx = promptOwner(e.sender);
+  if (!ctx) return;
+  ctx.promptView._height = Math.max(60, Math.min(480, Number(height) || 200));
+  updatePrompt(ctx);
+});
 app.whenReady().then(() => installPermissions(session.defaultSession));
 
 ipcMain.handle('clear-site-permissions', (e, { origin } = {}) => {
@@ -2150,6 +2248,7 @@ async function updateCover(ctx, { instant = false } = {}) {
   }
   ctx._covered = covered;
   ctx._coverDetached = false;
+  updatePrompt(ctx); // dialogs and toolbar popups hide the permission bubble
   const revision = ctx._popupRevision = (ctx._popupRevision || 0) + 1;
   if (!covered) {
     showView(ctx, ctx.activeViewId);           // re-attach first…

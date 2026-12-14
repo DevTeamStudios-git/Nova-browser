@@ -107,6 +107,7 @@ const TEXT = {
   external: ['open an app on your computer', 'ouvrir une application sur votre ordinateur', 'abrir una aplicación en tu equipo', 'eine App auf Ihrem Computer öffnen', 'コンピューター上のアプリを開く', 'abrir uma aplicação no seu computador'],
   allow: ['Allow', 'Autoriser', 'Permitir', 'Erlauben', '許可', 'Permitir'],
   block: ['Block', 'Bloquer', 'Bloquear', 'Blockieren', 'ブロック', 'Bloquear'],
+  close: ['Close', 'Fermer', 'Cerrar', 'Schließen', '閉じる', 'Fechar'],
   remember: ['Remember for this site', 'Mémoriser pour ce site', 'Recordar para este sitio', 'Für diese Website merken', 'このサイトで記憶する', 'Memorizar para este site'],
 };
 function promptOptions({ host, ids, lang, canRemember }) {
@@ -122,4 +123,17 @@ function promptOptions({ host, ids, lang, canRemember }) {
   return options;
 }
 
-module.exports = { createPermissionManager, promptOptions, settingIds, AUTO_ALLOW };
+// Text for Nova's permission bubble: "{site} wants to" split around the site
+// name (so it can be bold), one line per feature, and the button labels.
+function promptText({ ids, lang }) {
+  const i = Math.max(0, LANGS.indexOf(lang));
+  const [before, after = ''] = TEXT.message[i].split('{site}');
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  return {
+    lang: LANGS[i], before, after,
+    items: ids.map(id => ({ id: TEXT[id] ? id : 'external', label: cap((TEXT[id] || TEXT.external)[i]) })),
+    allow: TEXT.allow[i], block: TEXT.block[i], close: TEXT.close[i],
+  };
+}
+
+module.exports = { createPermissionManager, promptOptions, promptText, settingIds, AUTO_ALLOW };

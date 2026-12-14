@@ -416,29 +416,66 @@ app.whenReady().then(async () => {
   assert.equal((await win.webContents.executeJavaScript(`novaBridge.agentAct(activeId, { type: 'click', ref: ${ref('Next')} })`)).ok, true);
   await until(() => view.webContents.getTitle() === 'next');
   assert.equal(asked.length, 2, 'ordinary clicks are not interrupted');
-  // Site permissions: a site must ask; Block is remembered; Allow is remembered.
+  dialog.showMessageBox = realMessageBox;
+  // Site permissions: a site asks, and the user answers in Nova's bubble under the
+  // lock. Block and Allow are remembered; closing the bubble is not.
   const site = new URL(url).hostname;
-  const askPermission = () => view.webContents.executeJavaScript('Notification.requestPermission()', true);
-  answer = 0;
-  assert.equal(await askPermission(), 'denied', 'a site gets nothing until the user allows it');
-  assert.equal(asked.length, 3);
-  assert.match(asked[2].message, new RegExp(site.replaceAll('.', '\\.')));
-  assert.deepEqual(await win.webContents.executeJavaScript(`novaBridge.getSitePermissions({ origin: ${JSON.stringify(site)} })`), { notifications: 'denied' });
-  assert.equal(await askPermission(), 'denied');
-  assert.equal(asked.length, 3, 'a remembered block is not asked again');
-  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
-  answer = 1;
-  assert.equal(await askPermission(), 'granted');
+  const asking = () => view.webContents.executeJavaScript('Notification.requestPermission()', true);
+  const bubble = async () => {
+    await until(() => ctx.promptView && win.contentView.children.at(-1) === ctx.promptView && ctx.prompt);
+    const pv = ctx.promptView.webContents;
+    await until(async () => (await pv.executeJavaScript("document.querySelector('.bubble').classList.contains('in')")));
+    return pv;
+  };
+  const press = async id => (await bubble()).executeJavaScript(`document.getElementById('${id}').click()`);
+  const stored = () => win.webContents.executeJavaScript(`novaBridge.getSitePermissions({ origin: ${JSON.stringify(site)} })`);
+  const clear = () => win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+
+  let result = asking();
+  const pv = await bubble();
+  const shown = await pv.executeJavaScript("({ title: document.getElementById('title').textContent, items: [...document.querySelectorAll('li')].map(li => li.textContent), allow: document.getElementById('allow').textContent })");
+  assert.match(shown.title, new RegExp(site.replaceAll('.', '\\.')));
+  assert.deepEqual(shown.items, ['Show notifications']);
+  assert.equal(shown.allow, 'Allow');
+  const lock = await win.webContents.executeJavaScript("(() => { const r = document.getElementById('lockbtn').getBoundingClientRect(); return { x: r.left, bottom: r.bottom }; })()");
+  const pb = ctx.promptView.getBounds();
+  assert.ok(Math.abs(pb.y - lock.bottom) <= 1 && pb.x <= lock.x && pb.x + 40 >= lock.x, 'the bubble hangs under the lock');
+  assert.ok(pb.height > 100 && pb.height < 300, 'the bubble fits its content');
+  fs.writeFileSync(path.join(output, 'permission-bubble.png'), (await win.webContents.capturePage()).toPNG());
+  fs.writeFileSync(path.join(output, 'permission-bubble-only.png'), (await pv.capturePage()).toPNG());
+  await press('block');
+  assert.equal(await result, 'denied', 'Block refuses');
+  assert.deepEqual(await stored(), { notifications: 'denied' });
+  assert.ok(!win.contentView.children.includes(ctx.promptView), 'the bubble goes away once answered');
+  assert.equal(await asking(), 'denied', 'a remembered block is not asked again');
+  await clear();
+
+  result = asking();
+  await press('close');
+  assert.equal(await result, 'denied');
+  assert.deepEqual(await stored(), {}, 'closing the bubble saves nothing');
+
+  result = asking();
+  await bubble();
+  await win.webContents.executeJavaScript("addTab('nova://newtab')");
+  await until(() => !win.contentView.children.includes(ctx.promptView));
+  await win.webContents.executeJavaScript(`selectTab(tabs.find(t => t.url.includes('/agent')).id)`);
+  await press('allow');
+  assert.equal(await result, 'granted', 'the bubble waits while its tab is hidden, and Allow grants');
   assert.equal(await view.webContents.executeJavaScript('Notification.permission'), 'granted');
-  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+  assert.deepEqual(await stored(), { notifications: 'granted' });
+  await clear();
   // Electron's check handler is yes/no, so an undecided site reads 'denied' until it asks.
   assert.equal(await view.webContents.executeJavaScript('Notification.permission'), 'denied', 'clearing the site removes the grant');
-  answer = 0;
-  assert.equal(await askPermission(), 'denied');
-  assert.equal(asked.length, 5, 'a cleared site is asked again');
-  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+
+  result = asking();
+  await bubble();
+  view.webContents.reload();
+  assert.equal(await result, 'denied', 'navigating away dismisses the bubble');
+  await until(() => !view.webContents.isLoading());
+  assert.ok(!win.contentView.children.includes(ctx.promptView));
+  assert.deepEqual(await stored(), {});
   assert.equal(await win.webContents.executeJavaScript(`novaBridge.setSitePermission({ origin: 'x.example', permission: 'camera', state: 'yes' })`).then(r => r.ok), false);
-  dialog.showMessageBox = realMessageBox;
   console.log('PASS: site permissions are asked, remembered per site and cleared');
   console.log('PASS: agent risky steps are confirmed by the user in main, never by a caller flag');
   console.log('Rendering checks passed');
