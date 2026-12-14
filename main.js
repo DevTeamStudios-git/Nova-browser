@@ -433,13 +433,32 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false,
-      webviewTag: true,  webSecurity: true,  sandbox: false,
+      webviewTag: true,  webSecurity: true,  sandbox: true,
       session: privSes,
     },
   };
   if (pos) { winOpts.x = pos.x; winOpts.y = pos.y; }
 
   const win = new BrowserWindow(winOpts);
+
+  // The only <webview> is the sidebar app panel. Each one is checked before it
+  // attaches: no preload, sandboxed, isolated, web addresses only, and popups
+  // open as Nova tabs instead of bare windows.
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    Object.assign(webPreferences, { nodeIntegration: false, nodeIntegrationInSubFrames: false,
+                                    contextIsolation: true, sandbox: true, webSecurity: true });
+    delete params.allowpopups;
+    const src = String(params.src || '');
+    if (params.partition !== 'persist:sidebar' || !(src === 'about:blank' || /^https?:\/\//i.test(src))) event.preventDefault();
+  });
+  win.webContents.on('did-attach-webview', (_event, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url) && !win.isDestroyed()) win.webContents.send('open-url-new-tab', { url });
+      return { action: 'deny' };
+    });
+    guest.on('will-navigate', (e, url) => { if (!/^https?:\/\//i.test(url)) e.preventDefault(); });
+  });
 
   // Strip Electron from outgoing UA for the UI window
   win.webContents.setUserAgent(CHROME_UA);

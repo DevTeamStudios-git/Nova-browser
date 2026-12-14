@@ -49,6 +49,22 @@ app.whenReady().then(async () => {
   const renderers = app.getAppMetrics().filter(m => m.type === 'Tab');
   assert.ok(renderers.length > 0);
   if (process.platform !== 'linux') for (const m of renderers) assert.equal(m.sandboxed, true, `renderer ${m.pid} must be sandboxed`);
+  assert.equal(win.webContents.getLastWebPreferences().sandbox, true, 'the Nova window is sandboxed');
+  const { webContents: allWebContents } = require('electron');
+  const sidebarGuest = allWebContents.getAllWebContents().find(w => w.getType() === 'webview');
+  assert.ok(sidebarGuest, 'the sidebar webview attached');
+  const guestPrefs = sidebarGuest.getLastWebPreferences();
+  assert.equal(guestPrefs.sandbox, true);
+  assert.equal(guestPrefs.contextIsolation, true);
+  assert.equal(guestPrefs.nodeIntegration, false);
+  assert.ok(!guestPrefs.preload, 'the sidebar webview gets no preload');
+  const guestsBefore = allWebContents.getAllWebContents().filter(w => w.getType() === 'webview').length;
+  await win.webContents.executeJavaScript(`(() => { for (const [src, partition] of [['file:///C:/', 'persist:sidebar'], ['https://example.com/', 'persist:other']]) {
+    const w = document.createElement('webview'); w.className = 'nova-test-webview'; w.setAttribute('partition', partition); w.src = src; document.body.append(w); } })()`);
+  await delay(500);
+  assert.equal(allWebContents.getAllWebContents().filter(w => w.getType() === 'webview').length, guestsBefore,
+    'webviews with a local file or another partition are refused');
+  await win.webContents.executeJavaScript("document.querySelectorAll('.nova-test-webview').forEach(w => w.remove())");
   const novaPage = await net.fetch('nova://newtab');
   assert.equal(novaPage.status, 200, 'nova:// serves the UI');
   assert.match(await novaPage.text(), /<html/i);
