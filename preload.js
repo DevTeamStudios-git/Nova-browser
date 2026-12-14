@@ -204,6 +204,12 @@ contextBridge.exposeInMainWorld('novaBridge', {
   onPermissionRequest: cb => ipcRenderer.on('permission-request',   (e,d)=>cb(d)),
   onCertificateError:  cb => ipcRenderer.on('certificate-error',    (e,d)=>cb(d)),
   onCursorChanged:     cb => ipcRenderer.on('cursor-changed',        (e,d)=>cb(d)),
+  // MCP connector (mcp-ui.js): tab commands from main, activity, Settings
+  onMcpCommand:        cb => ipcRenderer.on('mcp-ui-command',        (e,d)=>cb(d)),
+  mcpResult:           d  => ipcRenderer.send('mcp-ui-result',       d),
+  onMcpActivity:       cb => ipcRenderer.on('mcp-activity',          (e,d)=>cb(d)),
+  mcp:                 (channel, d) => /^mcp-(status|set-enabled|set-port|set-policy|add-client|remove-client|pause|resume|log)$/.test(channel)
+                         ? ipcRenderer.invoke(channel, d) : Promise.reject(new Error('unknown')),
   permissionResponse:  d  => ipcRenderer.send('permission-response', d),
   onDialog:            cb => ipcRenderer.on('page-dialog-show',      (e,d)=>cb(d)),
   dialogResponse:      d  => ipcRenderer.send('dialog-response',     d),

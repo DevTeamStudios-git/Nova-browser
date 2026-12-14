@@ -11,6 +11,7 @@ async function startUIServer(root, port = 47531) {
     ['/nova-cloud.js', ['nova-cloud.js', 'text/javascript; charset=utf-8']],
     ['/live.js', ['live.js', 'text/javascript; charset=utf-8']],
     ['/agent.js', ['agent.js', 'text/javascript; charset=utf-8']],
+    ['/mcp-ui.js', ['mcp-ui.js', 'text/javascript; charset=utf-8']],
     ['/vendor/supabase.js', ['node_modules/@supabase/supabase-js/dist/umd/supabase.js', 'text/javascript; charset=utf-8']],
     // OAuth lands here; main.js reads the code from the auth window first.
     ['/auth/callback', ['storage-migration.html', 'text/html; charset=utf-8']],

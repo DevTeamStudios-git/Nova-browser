@@ -9,6 +9,7 @@ const fs    = require('fs');
 const { requestAI } = require('./ai-request');
 const agentGuard = require('./agent-guard');
 const sitePermissions = require('./site-permissions');
+const { createMcp } = require('./mcp');
 const { startUIServer } = require('./ui-server');
 const { pathToFileURL, fileURLToPath } = require('url');
 
@@ -900,6 +901,8 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ('page-shortcut') only when the page did not handle them.
   view.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
+    // Esc stops an AI app that is controlling Nova (not keys the AI itself sends)
+    if (input.key === 'Escape' && mcp?.busy() && !mcpKeysInFlight) { mcp.control.pause(); e.preventDefault(); return; }
     const ctrl = input.control || input.meta;
     const key  = input.key;
     const lower = key.length === 1 ? key.toLowerCase() : key;
@@ -1826,7 +1829,7 @@ function installPermissions(ses) {
       // sign-in windows) fall back to a native dialog.
       const owner = findViewOwner(webContents);
       if (owner && !owner.ctx.mainWindow.isDestroyed()) {
-        const choice = await askInBubble(owner.ctx, owner.tabId, webContents, { host, ids });
+        const choice = await askInBubble(owner.ctx, owner.tabId, webContents, { host, makeText: lang => sitePermissions.promptText({ ids, lang }) });
         return { allow: choice === 'allow', remember: choice !== 'dismiss' };
       }
       const win = windowForContents(webContents);
@@ -1885,7 +1888,7 @@ function updatePrompt(ctx) {
   if (!v || v.webContents.isDestroyed() || ctx.mainWindow.isDestroyed()) return;
   const p = ctx.prompt;
   const visible = !!p && !ctx._covered && !ctx.mainWindow.isMinimized()
-    && (ctx.activeViewId === p.tabId || (ctx.splitActive && ctx.splitSecondaryId === p.tabId));
+    && (p.tabId == null || ctx.activeViewId === p.tabId || (ctx.splitActive && ctx.splitSecondaryId === p.tabId));
   if (!visible) { detachView(ctx.mainWindow, v); return; }
   attachView(ctx.mainWindow, v); // on top of the pages
   v.setBounds(promptBounds(ctx));
@@ -1896,28 +1899,39 @@ function updatePrompt(ctx) {
     if (ctx.prompt === p && !v.webContents.isDestroyed()) v.setBounds(promptBounds(ctx));
   }, () => {});
 }
-function askInBubble(ctx, tabId, wc, { host, ids }) {
+// One bubble per window at a time; later requests wait their turn.
+// makeText(lang) builds the text in the interface language. Navigating away,
+// closing the tab or the window, or an abort signal dismisses it.
+function askInBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate = true, signal } = {}) {
+  const turn = (ctx._promptQueue || Promise.resolve()).then(() => showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal }));
+  ctx._promptQueue = turn.then(() => {}, () => {});
+  return turn;
+}
+function showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal }) {
   const id = ++promptSeq;
+  if (signal?.aborted || wc.isDestroyed() || ctx.mainWindow.isDestroyed()) return Promise.resolve('dismiss');
   return new Promise(resolve => {
     const onNavigate = e => { if (e.isMainFrame && !e.isSameDocument) done('dismiss'); };
     const onGone = () => done('dismiss');
+    const onAbort = () => done('dismiss');
     function done(choice) {
       if (ctx.prompt?.id !== id) return;
       ctx.prompt = null;
       if (!wc.isDestroyed()) { wc.removeListener('did-start-navigation', onNavigate); wc.removeListener('destroyed', onGone); }
+      signal?.removeEventListener('abort', onAbort);
       updatePrompt(ctx);
       resolve(choice);
     }
-    ctx.prompt = { id, tabId, host, ids, done };
-    wc.on('did-start-navigation', onNavigate);
+    ctx.prompt = { id, tabId, host, done };
+    if (dismissOnNavigate) wc.on('did-start-navigation', onNavigate);
     wc.once('destroyed', onGone);
+    signal?.addEventListener('abort', onAbort, { once: true });
     const view = getPromptView(ctx);
     view._ready.then(async () => {
       let ui = { theme: 'dark', lang: 'en' };
       try { ui = await ctx.mainWindow.webContents.executeJavaScript('({ theme: document.documentElement.dataset.theme, lang: window.novaI18n?.getLanguage?.() || "en" })'); } catch {}
       if (ctx.prompt?.id !== id || view.webContents.isDestroyed()) return;
-      view.webContents.send('permission-prompt-show', { id, host, theme: ui.theme, private: isPrivateTab(ctx, tabId),
-        text: sitePermissions.promptText({ ids, lang: ui.lang }) });
+      view.webContents.send('permission-prompt-show', { id, host, theme: ui.theme, private: isPrivateTab(ctx, tabId), text: makeText(ui.lang) });
       updatePrompt(ctx);
     });
   });
@@ -1928,6 +1942,52 @@ ipcMain.on('permission-prompt-answer', (e, { id, choice } = {}) => {
   if (!ctx?.prompt || ctx.prompt.id !== id || !['allow', 'block', 'dismiss'].includes(choice)) return;
   ctx.prompt.done(choice);
 });
+// ── MCP connector (mcp/) ──────────────────────────────────────────────────────
+// AI apps on this computer drive Nova through mcp/. This is the glue: tab
+// commands handled by the UI (mcp-ui.js), the AI cursor, and Settings.
+let mcp = null, mcpKeysInFlight = false, uiCommandSeq = 0;
+const uiPending = new Map();
+function uiCommand(ctx, op, args = {}) {
+  return new Promise((resolve, reject) => {
+    if (ctx.mainWindow.isDestroyed()) return reject(new Error('The window is closed'));
+    const id = ++uiCommandSeq;
+    const timer = setTimeout(() => { uiPending.delete(id); reject(new Error('Nova did not answer')); }, 8000);
+    uiPending.set(id, { ctx, resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); } });
+    ctx.mainWindow.webContents.send('mcp-ui-command', { id, op, args });
+  });
+}
+ipcMain.on('mcp-ui-result', (e, { id, result, error } = {}) => {
+  const p = uiPending.get(id);
+  if (!p || p.ctx.mainWindow.webContents !== e.sender) return;
+  uiPending.delete(id);
+  if (error) p.reject(Object.assign(new Error(String(error)), { code: 'user_error' })); else p.resolve(result);
+});
+function startMcp() {
+  mcp = createMcp({
+    windowContexts, isPrivateTab, uiCommand, askInBubble, dataDir: DATA_DIR, version: APP_VERSION,
+    goBack: goBackFromView,
+    cursor: (v, type, x, y) => { try { if (!v.webContents.isDestroyed()) v.webContents.send('nova-overlay', { type, x, y }); } catch {} },
+    keysInFlight: on => { mcpKeysInFlight = on; },
+    notifyUI: (channel, data) => windowContexts.forEach(c => { if (!c.isPrivate && !c.mainWindow.isDestroyed()) c.mainWindow.webContents.send(channel, data); }),
+  });
+  if (mcp.settings.enabled) mcp.start();
+}
+// Settings → AI Assistant → AI apps. Only Nova's own (non-private) windows may change them.
+const mcpUi = (channel, fn) => ipcMain.handle(channel, async (e, arg) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx || ctx.isPrivate || !mcp) throw new Error('Not available here');
+  return fn(arg || {});
+});
+mcpUi('mcp-status', () => mcp.status());
+mcpUi('mcp-set-enabled', ({ enabled }) => mcp.setEnabled(!!enabled));
+mcpUi('mcp-set-port', ({ port }) => mcp.setPort(port));
+mcpUi('mcp-set-policy', ({ type, value }) => { mcp.settings.setPolicy(type, value); return mcp.status(); });
+mcpUi('mcp-add-client', ({ name }) => { const r = mcp.settings.addClient(name); return { ...r, status: mcp.status() }; });
+mcpUi('mcp-remove-client', ({ id }) => { mcp.settings.removeClient(String(id)); return mcp.status(); });
+mcpUi('mcp-pause', () => { mcp.control.pause(); return mcp.status(); });
+mcpUi('mcp-resume', () => { mcp.control.resume(); return mcp.status(); });
+mcpUi('mcp-log', () => mcp.log.recent({ limit: 100 }));
+
 ipcMain.on('permission-prompt-resize', (e, { height } = {}) => {
   const ctx = promptOwner(e.sender);
   if (!ctx) return;
@@ -2968,8 +3028,9 @@ app.whenReady().then(async () => {
 
   createWindow(false);
   starting = false;
+  startMcp();
 });
-app.on('before-quit', () => { try { pmLock(); } catch {} });
+app.on('before-quit', () => { try { pmLock(); } catch {} try { mcp?.close(); } catch {} });
 // GPU process reset (common on Windows after sleep / long minimize): pages can stay
 // blank until repainted, so re-layout and invalidate every window's pages.
 app.on('child-process-gone', (_e, details) => {

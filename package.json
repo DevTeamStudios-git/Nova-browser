@@ -38,6 +38,8 @@
       "nova-cloud.js",
       "live.js",
       "agent.js",
+      "mcp-ui.js",
+      "mcp/**/*",
       "agent-guard.js",
       "site-permissions.js",
       "permission-prompt.html",
@@ -112,9 +114,11 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@supabase/supabase-js": "^2.120.0",
     "hash-wasm": "4.13.0",
-    "pdfjs-dist": "4.10.38"
+    "pdfjs-dist": "4.10.38",
+    "zod": "^4.6.7"
   },
   "allowScripts": {
     "electron": true

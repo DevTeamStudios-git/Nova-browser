@@ -1,0 +1,249 @@
+// The MCP connector's view of Nova: tabs, pages, input and screenshots.
+// Built on what main.js already has (windows, tab views, the AI cursor) and
+// passed in as `nova`, so this file has no Electron window bookkeeping itself.
+// Private windows and private tabs are never listed, read or controlled.
+const { desktopCapturer } = require('electron');
+const { pageCall, PAGE_WORLD } = require('./page-lib');
+
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(stopped());
+  const t = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); reject(stopped()); }, { once: true });
+});
+const stopped = () => Object.assign(new Error('Stopped by the user'), { code: 'stopped' });
+const fail = msg => Object.assign(new Error(msg), { code: 'user_error' });
+
+function createBrowser(nova) {
+  let currentTab = null; // tab id string the AI last selected
+
+  const tabKey = (ctx, tabId) => `${ctx.id}.${tabId}`;
+  const contexts = () => [...nova.windowContexts.values()].filter(c => !c.isPrivate && !c.mainWindow.isDestroyed());
+  const focusedCtx = () => contexts().find(c => c.mainWindow.isFocused()) || contexts()[0] || null;
+
+  async function listTabs() {
+    const out = [];
+    for (const ctx of contexts()) {
+      let tabs = [];
+      try { tabs = await nova.uiCommand(ctx, 'list-tabs'); } catch { continue; }
+      for (const t of tabs) {
+        if (t.isPrivate || nova.isPrivateTab(ctx, t.id)) continue;
+        out.push({ tab_id: tabKey(ctx, t.id), title: t.title, url: t.url, active: t.active, pinned: t.pinned,
+                   muted: t.muted, loading: t.loading, sleeping: t.sleeping, window: ctx.id, focused_window: ctx.mainWindow.isFocused() });
+      }
+    }
+    return out;
+  }
+
+  // Resolves a tab id (or the current one) to { ctx, tabId, key }.
+  async function tab(tabIdArg) {
+    const key = tabIdArg || currentTab;
+    if (key) {
+      const [w, t] = String(key).split('.').map(Number);
+      const ctx = [...nova.windowContexts.values()].find(c => c.id === w);
+      if (!ctx || ctx.isPrivate || ctx.mainWindow.isDestroyed() || nova.isPrivateTab(ctx, t)) throw fail(`No tab ${key}. Call list_tabs.`);
+      const tabs = await nova.uiCommand(ctx, 'list-tabs');
+      if (!tabs.some(x => x.id === t)) {
+        if (!tabIdArg) currentTab = null; else throw fail(`No tab ${key}. Call list_tabs.`);
+      } else return { ctx, tabId: t, key: tabKey(ctx, t) };
+    }
+    const ctx = focusedCtx();
+    if (!ctx) throw fail('Nova has no open window.');
+    const tabs = await nova.uiCommand(ctx, 'list-tabs');
+    const active = tabs.find(x => x.active) || tabs[0];
+    if (!active || active.isPrivate || nova.isPrivateTab(ctx, active.id)) throw fail('The current tab is private. Select another tab.');
+    return { ctx, tabId: active.id, key: tabKey(ctx, active.id) };
+  }
+  const setCurrent = key => { currentTab = key; };
+
+  function view(t) {
+    const v = t.ctx.views.get(t.tabId);
+    if (!v || v.webContents.isDestroyed()) throw fail('This tab shows the New Tab page. Use navigate first.');
+    return v;
+  }
+  // Input only reaches a page that is on screen: bring its tab to the front.
+  async function front(t) {
+    if (t.ctx.mainWindow.isMinimized()) t.ctx.mainWindow.restore();
+    if (t.ctx.activeViewId !== t.tabId && t.ctx.splitSecondaryId !== t.tabId) {
+      await nova.uiCommand(t.ctx, 'select-tab', { tabId: t.tabId });
+      for (let i = 0; i < 40 && t.ctx.activeViewId !== t.tabId; i++) await sleep(50);
+    }
+    return view(t);
+  }
+
+  async function page(v, fn, args) {
+    try { return await v.webContents.executeJavaScriptInIsolatedWorld(PAGE_WORLD, [{ code: pageCall(fn, args) }]); }
+    catch (err) { throw fail(String(err?.message || err).replace(/^(Uncaught )?Error: /, '')); }
+  }
+
+  // ── Input ────────────────────────────────────────────────────────────────
+  async function pointer(v, x, y, { click = 0, button = 'left', move = true } = {}) {
+    const wc = v.webContents;
+    nova.cursor(v, 'ai-move', x, y);
+    if (move) await sleep(380);
+    const z = wc.getZoomFactor() || 1;
+    const X = Math.round(x * z), Y = Math.round(y * z);
+    wc.sendInputEvent({ type: 'mouseMove', x: X, y: Y });
+    for (let i = 1; i <= click; i++) {
+      wc.sendInputEvent({ type: 'mouseDown', x: X, y: Y, button, clickCount: i });
+      wc.sendInputEvent({ type: 'mouseUp', x: X, y: Y, button, clickCount: i });
+    }
+    if (click) nova.cursor(v, 'ai-click', x, y);
+  }
+  async function drag(v, from, to) {
+    const wc = v.webContents, z = wc.getZoomFactor() || 1;
+    const P = p => ({ x: Math.round(p.x * z), y: Math.round(p.y * z) });
+    nova.cursor(v, 'ai-move', from.x, from.y);
+    await sleep(300);
+    wc.sendInputEvent({ type: 'mouseMove', ...P(from) });
+    wc.sendInputEvent({ type: 'mouseDown', ...P(from), button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 12; i++) {
+      const p = { x: from.x + (to.x - from.x) * i / 12, y: from.y + (to.y - from.y) * i / 12 };
+      wc.sendInputEvent({ type: 'mouseMove', ...P(p), button: 'left', modifiers: ['leftButtonDown'] });
+      nova.cursor(v, 'ai-move', p.x, p.y);
+      await sleep(25);
+    }
+    wc.sendInputEvent({ type: 'mouseUp', ...P(to), button: 'left', clickCount: 1 });
+  }
+  const KEY_NAMES = { enter: 'Enter', return: 'Enter', tab: 'Tab', escape: 'Escape', esc: 'Escape', backspace: 'Backspace', delete: 'Delete',
+    del: 'Delete', space: 'Space', ' ': 'Space', arrowup: 'Up', up: 'Up', arrowdown: 'Down', down: 'Down', arrowleft: 'Left', left: 'Left',
+    arrowright: 'Right', right: 'Right', pageup: 'PageUp', pagedown: 'PageDown', home: 'Home', end: 'End', insert: 'Insert' };
+  const MODIFIERS = { control: 'control', ctrl: 'control', shift: 'shift', alt: 'alt', option: 'alt', meta: 'meta', cmd: 'meta', command: 'meta', super: 'meta' };
+  function parseKey(combo) {
+    const parts = String(combo || '').split('+').map(s => s.trim()).filter(Boolean);
+    if (!parts.length) throw fail('Give a key, such as Enter or Control+A');
+    const modifiers = [];
+    let key = null;
+    for (const p of parts) {
+      const low = p.toLowerCase();
+      if (MODIFIERS[low] && parts.length > 1 && p !== parts[parts.length - 1]) { modifiers.push(MODIFIERS[low]); continue; }
+      if (KEY_NAMES[low]) key = KEY_NAMES[low];
+      else if (/^f([1-9]|1[0-2])$/i.test(p)) key = p.toUpperCase();
+      else if ([...p].length === 1) key = p;
+      else throw fail(`Unknown key ${p}`);
+    }
+    if (!key) throw fail('Give a key after the modifiers, such as Control+A');
+    return { key, modifiers };
+  }
+  function sendKey(v, { key, modifiers }) {
+    const wc = v.webContents;
+    nova.keysInFlight(true);
+    try {
+      wc.sendInputEvent({ type: 'keyDown', keyCode: key === 'Space' ? ' ' : key, modifiers });
+      if ((key === 'Space' || [...key].length === 1) && !modifiers.some(m => m === 'control' || m === 'meta' || m === 'alt'))
+        wc.sendInputEvent({ type: 'char', keyCode: key === 'Space' ? ' ' : key, modifiers });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: key === 'Space' ? ' ' : key, modifiers });
+    } finally { nova.keysInFlight(false); }
+  }
+  async function typeKeys(v, text, signal) {
+    nova.keysInFlight(true);
+    try {
+      for (const ch of text) {
+        if (signal?.aborted) throw stopped();
+        if (ch === '\n') { sendKey(v, { key: 'Enter', modifiers: [] }); continue; }
+        v.webContents.sendInputEvent({ type: 'keyDown', keyCode: ch });
+        v.webContents.sendInputEvent({ type: 'char', keyCode: ch });
+        v.webContents.sendInputEvent({ type: 'keyUp', keyCode: ch });
+        await sleep(12);
+      }
+    } finally { nova.keysInFlight(false); }
+  }
+
+  // ── Waiting ──────────────────────────────────────────────────────────────
+  async function until(check, { timeout = 15000, interval = 200, signal, what = 'the page' } = {}) {
+    const end = Date.now() + Math.max(100, Math.min(120000, timeout));
+    for (;;) {
+      if (await check().catch(() => false)) return true;
+      if (Date.now() > end) throw fail(`Timed out after ${Math.round(timeout / 1000)} s waiting for ${what}`);
+      await sleep(interval, signal);
+    }
+  }
+  const loaded = v => !v.webContents.isLoading() && !v.webContents.isWaitingForResponse();
+  async function waitForLoad(t, opts) {
+    await sleep(150, opts?.signal);
+    await until(async () => { const v = t.ctx.views.get(t.tabId); return !!v && !v.webContents.isDestroyed() && loaded(v); }, { ...opts, what: 'the page to load' });
+  }
+  async function waitForNetworkIdle(t, { idle = 500, ...opts } = {}) {
+    let last = -1, since = Date.now();
+    await until(async () => {
+      const v = view(t);
+      if (!loaded(v)) { since = Date.now(); return false; }
+      const n = await page(v, 'resources');
+      if (n !== last) { last = n; since = Date.now(); return false; }
+      return Date.now() - since >= idle;
+    }, { ...opts, interval: 150, what: 'the network to be idle' });
+  }
+
+  // ── Screenshots ──────────────────────────────────────────────────────────
+  function encode(image, maxWidth = 1600) {
+    let img = image;
+    const { width } = img.getSize();
+    if (width > maxWidth) img = img.resize({ width: maxWidth, quality: 'good' });
+    const jpeg = img.toJPEG(82);
+    const png = img.toPNG();
+    return png.length <= jpeg.length * 1.5 ? { data: png.toString('base64'), mimeType: 'image/png' } : { data: jpeg.toString('base64'), mimeType: 'image/jpeg' };
+  }
+  async function capturePage(v, rect) {
+    const img = rect ? await v.webContents.capturePage({ x: Math.max(0, Math.round(rect.x)), y: Math.max(0, Math.round(rect.y)),
+      width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) }) : await v.webContents.capturePage();
+    if (img.isEmpty()) throw fail('The page has not painted anything yet');
+    return encode(img);
+  }
+  // The whole Nova window as it is on screen: tabs, address bar, panels and page.
+  async function captureWindow(ctx) {
+    const win = ctx.mainWindow;
+    if (ctx.isPrivate) throw fail('Private windows are never captured');
+    if (win.isMinimized() || !win.isVisible()) throw fail('The Nova window is minimized. Ask the user to restore it.');
+    const [w, h] = win.getContentSize();
+    const scale = require('electron').screen.getDisplayMatching(win.getBounds()).scaleFactor || 1;
+    const id = win.getMediaSourceId();
+    const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: Math.round(w * scale), height: Math.round(h * scale) } });
+    const src = sources.find(s => s.id === id);
+    if (!src || src.thumbnail.isEmpty()) throw fail('Could not capture the Nova window');
+    return encode(src.thumbnail);
+  }
+  async function captureFullPage(v) {
+    const dbg = v.webContents.debugger;
+    const attached = dbg.isAttached();
+    try {
+      if (!attached) dbg.attach('1.3');
+      const { contentSize } = await dbg.sendCommand('Page.getLayoutMetrics');
+      const width = Math.ceil(contentSize.width), height = Math.min(16000, Math.ceil(contentSize.height));
+      const { data } = await dbg.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 80, captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width, height, scale: width > 1600 ? 1600 / width : 1 } });
+      return { data, mimeType: 'image/jpeg', truncated: contentSize.height > 16000 };
+    } finally { if (!attached && dbg.isAttached()) dbg.detach(); }
+  }
+
+  function findInPage(v, text, signal) {
+    return new Promise((resolve, reject) => {
+      const wc = v.webContents;
+      const timer = setTimeout(() => { wc.removeListener('found-in-page', onFound); resolve({ matches: 0 }); }, 3000);
+      const onFound = (_e, r) => {
+        if (!r.finalUpdate) return;
+        clearTimeout(timer); wc.removeListener('found-in-page', onFound);
+        resolve({ matches: r.matches, active: r.activeMatchOrdinal });
+      };
+      signal?.addEventListener('abort', () => { clearTimeout(timer); wc.removeListener('found-in-page', onFound); reject(stopped()); }, { once: true });
+      wc.on('found-in-page', onFound);
+      wc.findInPage(String(text));
+    });
+  }
+
+  function frames(v) {
+    return v.webContents.mainFrame.framesInSubtree.map((f, i) => ({ index: i, url: f.url, name: f.name, top: f === v.webContents.mainFrame,
+      sameOriginAsTop: (() => { try { return new URL(f.url).origin === new URL(v.webContents.getURL()).origin; } catch { return false; } })() }));
+  }
+  // Text of any frame, including cross-origin ones. Runs a read-only script in the frame.
+  async function frameText(v, index, max = 20000) {
+    const f = v.webContents.mainFrame.framesInSubtree[index];
+    if (!f) throw fail(`No frame ${index}. Call list_frames.`);
+    const text = await f.executeJavaScript('document.body ? document.body.innerText : ""');
+    const s = String(text || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    return { url: f.url, text: s.slice(0, max), truncated: s.length > max };
+  }
+
+  return { listTabs, tab, setCurrent, view, front, page, pointer, drag, parseKey, sendKey, typeKeys, until, waitForLoad,
+           waitForNetworkIdle, capturePage, captureWindow, captureFullPage, findInPage, frames, frameText, tabKey, focusedCtx, sleep, fail };
+}
+
+module.exports = { createBrowser, stopped, fail };

@@ -23,6 +23,8 @@
   h1 b { font-weight:700 }
   ul { list-style:none; padding:0; margin:12px 0 18px }
   li { display:flex; align-items:center; gap:12px; padding:6px 0 6px 2px; color:var(--txt) }
+  li span { overflow-wrap:anywhere }
+  li.detail { color:var(--txtd); font-size:13px; padding-top:0 }
   li svg { flex:none; width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; opacity:.9 }
   .row { display:flex; justify-content:flex-end; gap:8px }
   button { font:inherit; border:0; border-radius:8px; padding:7px 14px; min-width:64px; cursor:pointer; background:var(--btn); color:var(--txt) }
@@ -57,6 +59,10 @@
     idle: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>',
     windows: '<rect x="2.5" y="4" width="9" height="7" rx="1"/><rect x="8.5" y="9" width="9" height="7" rx="1"/>',
     external: '<path d="M11 3.5h5.5V9M16.5 3.5L9 11M14 12v3.5a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1H8"/>',
+    ai: '<path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+    page: '<path d="M5 2.5h6.5l3.5 3.5v11.5H5z"/><path d="M11.5 2.5V6H15M7.5 10h5M7.5 13h5"/>',
+    hand: '<path d="M7 10V4.5a1.2 1.2 0 0 1 2.4 0V9M9.4 8.5V3.5a1.2 1.2 0 0 1 2.4 0V9M11.8 8.8V4.8a1.2 1.2 0 0 1 2.4 0v6.7a5.5 5.5 0 0 1-5.5 5.5h-.3a5 5 0 0 1-4-2l-2.3-3.2a1.2 1.2 0 0 1 1.9-1.4L7 12"/>',
+    detail: '<circle cx="10" cy="10" r="1.2"/>',
   };
   const $ = id => document.getElementById(id);
   const bubble = document.querySelector('.bubble');
@@ -77,6 +83,7 @@
     title.replaceChildren(p.text.before, b, p.text.after);
     $('items').replaceChildren(...p.text.items.map(item => {
       const li = document.createElement('li');
+      if (item.id === 'detail') li.className = 'detail';
       li.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true">' + (ICONS[item.id] || ICONS.external) + '</svg>';
       const span = document.createElement('span'); span.textContent = item.label;
       li.append(span);
