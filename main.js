@@ -7,6 +7,7 @@ const APP_VERSION = (() => { try { return require('./package.json').version; } c
 const path  = require('path');
 const fs    = require('fs');
 const { requestAI } = require('./ai-request');
+const agentGuard = require('./agent-guard');
 const { startUIServer } = require('./ui-server');
 const { pathToFileURL, fileURLToPath } = require('url');
 
@@ -2311,9 +2312,8 @@ const agentLocate = ref => `(() => {
   const sensitive = type === 'password' || /cc-|card|cvc|cvv|iban|ssn|security.?code/i.test((el.autocomplete || '') + ' ' + (el.name || '') + ' ' + (el.id || ''));
   const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.title || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
   const submits = type === 'submit' || (el.tagName === 'BUTTON' && !!el.form && (type || 'submit') === 'submit');
-  const risky = submits || /\\b(buy|pay|checkout|purchase|order|place order|delete|remove|send|post|publish|submit|confirm|transfer|subscribe|sign up|unsubscribe)\\b/i.test(label);
   const editable = el.matches('input,textarea,[contenteditable=""],[contenteditable=true]');
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2, sensitive, risky, label, editable };
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, sensitive, submits, label, editable };
 })()`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function agentPoint(v, x, y, click) {
@@ -2334,7 +2334,17 @@ ipcMain.handle('agent-snapshot', async (e, { tabId } = {}) => {
   try { return await v.webContents.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: AGENT_SNAPSHOT }]); }
   catch (err) { return { error: 'Could not read this page: ' + err.message }; }
 });
+// Risky steps are confirmed by the user in a native dialog owned by main; a
+// `confirmed` flag from the caller is never trusted.
+async function agentAllowed(ctx, wc, kind, label) {
+  let lang = 'en';
+  try { lang = String(await ctx.mainWindow.webContents.executeJavaScript('window.novaI18n?.getLanguage?.() || "en"')); } catch {}
+  return agentGuard.confirmStep({ showMessageBox: (...a) => dialog.showMessageBox(...a), window: ctx.mainWindow,
+                                  lang, kind, label, url: wc.getURL() });
+}
+const AGENT_DECLINED = { ok: false, declined: true, error: 'You did not allow this step' };
 ipcMain.handle('agent-act', async (e, { tabId, action } = {}) => {
+  const ctx = getCtx(e.sender);
   const v = getCtx(e.sender)?.views.get(tabId);
   if (!v || !action) return { ok: false, error: 'No page to act on' };
   const wc = v.webContents;
@@ -2351,7 +2361,8 @@ ipcMain.handle('agent-act', async (e, { tabId, action } = {}) => {
         await wc.insertText(String(action.text || '').slice(0, 2000));
         return { ok: true };
       }
-      if (el.risky && !action.confirmed) return { ok: false, needsConfirm: true, label: el.label || 'this button' };
+      if ((el.submits || agentGuard.isRiskyLabel(el.label)) && !(await agentAllowed(ctx, wc, 'click', el.label || 'this button'))) return AGENT_DECLINED;
+      if (wc.isDestroyed()) return { ok: false, error: 'The tab was closed' };
       await agentPoint(v, el.x, el.y, true);
       return { ok: true };
     }
@@ -2359,9 +2370,10 @@ ipcMain.handle('agent-act', async (e, { tabId, action } = {}) => {
       const key = String(action.key || '');
       if (!AGENT_KEYS.has(key)) return { ok: false, error: 'Unsupported key ' + key };
       const keyCode = key === 'Space' ? ' ' : key;
-      if (key === 'Enter' && !action.confirmed) {
+      if (key === 'Enter') {
         const inForm = await wc.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: `!!(document.activeElement && document.activeElement.form && !/search/i.test((document.activeElement.type||'')+(document.activeElement.name||'')+(document.activeElement.form.getAttribute('role')||'')+(document.activeElement.form.action||'')))` }]);
-        if (inForm) return { ok: false, needsConfirm: true, label: 'submit this form with Enter' };
+        if (inForm && !(await agentAllowed(ctx, wc, 'enter'))) return AGENT_DECLINED;
+        if (wc.isDestroyed()) return { ok: false, error: 'The tab was closed' };
       }
       wc.sendInputEvent({ type: 'keyDown', keyCode });
       if (key === 'Space') wc.sendInputEvent({ type: 'char', keyCode: ' ' });

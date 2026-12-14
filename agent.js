@@ -3,7 +3,7 @@
 // Flow: the model proposes a plan → the user approves → it runs one action at a
 // time (snapshot → action), at most MAX_STEPS. main.js executes the actions with
 // real input events and refuses password/payment fields; risky clicks and form
-// submits come back as needsConfirm and are asked again here.
+// submits are confirmed by the user in a dialog that main.js shows itself.
 // Uses index.html globals: bridge, curTab, activeId, navTo, _aiCallProvider, _aiAddMessage.
 (function () {
   'use strict';
@@ -77,21 +77,6 @@
     bar.classList.add('show', 'working');
   }
   function hideBar() { bar?.classList.remove('show', 'working'); bar?.replaceChildren(); }
-
-  // ── Confirmation dialog for risky steps ───────────────────────────────────
-  const confirmEl = h('div', { id: 'agent-confirm', role: 'alertdialog', 'aria-modal': 'true' });
-  $('app')?.appendChild(confirmEl);
-  function confirmStep(title, body, okText) {
-    return new Promise(resolve => {
-      const done = v => { confirmEl.classList.remove('show'); confirmEl.replaceChildren(); resolve(v); };
-      const ok = h('button', { class: 'lv-btn primary', text: okText || t('Allow'), onclick: () => done(true) });
-      confirmEl.replaceChildren(h('div', { class: 'ag-dialog' },
-        h('h3', { text: title }), h('p', { text: body }),
-        h('div', { class: 'lv-row' }, h('button', { class: 'lv-btn', text: t('Don’t allow'), onclick: () => done(false) }), ok)));
-      confirmEl.classList.add('show');
-      setTimeout(() => ok.focus(), 30);
-    });
-  }
 
   // ── Model I/O ─────────────────────────────────────────────────────────────
   const provider = () => $('ai-model-sel')?.value || 'groq-free';
@@ -269,30 +254,17 @@ ${RULES}` },
         const action = a.action === 'type'
           ? { type: 'type', ref: Number(a.ref), text: String(a.text ?? '') }
           : a.action === 'click' ? { type: 'click', ref: Number(a.ref) } : { type: 'press', key: String(a.key || '') };
+        // Nova's main process asks you before risky clicks and form submits.
         let res = await bridge.agentAct(tabId, action);
-        if (res.needsConfirm) {
-          const ok = await confirmStep(t('Allow this step?'),
-            t('Nova AI wants to {what} on {site}. This may submit, buy, send or delete something.', { what: res.label, site: hostOf(snap?.url) }),
-            t('Allow'));
-          if (!ok) return { ok: false, error: t('You did not allow this step') };
-          res = await bridge.agentAct(tabId, { ...action, confirmed: true });
-        }
-        if (res.ok && a.action === 'type' && a.submit) {
-          res = await bridge.agentAct(tabId, { type: 'press', key: 'Enter' });
-          if (res.needsConfirm) {
-            const ok = await confirmStep(t('Allow this step?'), t('Nova AI wants to submit a form on {site}.', { site: hostOf(snap?.url) }), t('Submit'));
-            res = ok ? await bridge.agentAct(tabId, { type: 'press', key: 'Enter', confirmed: true }) : { ok: false, error: t('You did not allow this step') };
-          }
-        }
+        if (res.ok && a.action === 'type' && a.submit) res = await bridge.agentAct(tabId, { type: 'press', key: 'Enter' });
         if (res.ok && a.action !== 'type') await waitForLoad(tabId);
-        return res.ok ? { ok: true } : { ok: false, error: res.error || t('Failed') };
+        return res.ok ? { ok: true } : { ok: false, error: res.declined ? t('You did not allow this step') : (res.error || t('Failed')) };
       }
       case 'scroll': return bridge.agentAct(tabId, { type: 'scroll', direction: a.direction === 'up' ? 'up' : 'down' });
       case 'wait': await sleep(1500); return { ok: true };
       default: return { ok: false, error: t('Unknown action') };
     }
   }
-  const hostOf = u => { try { return new URL(u).hostname; } catch { return t('this page'); } };
 
   window.NovaAgent = { get enabled() { return enabled; }, get running() { return running; }, stop };
 })();

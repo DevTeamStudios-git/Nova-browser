@@ -38,6 +38,7 @@
       "nova-cloud.js",
       "live.js",
       "agent.js",
+      "agent-guard.js",
       "auth-confirmed.html",
       "storage-migration.html",
       "doc-viewer.html"

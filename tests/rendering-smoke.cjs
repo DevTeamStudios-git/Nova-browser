@@ -103,6 +103,12 @@ app.whenReady().then(async () => {
   const send = (channel, data) => ipcMain.emit(channel, { sender: win.webContents }, data);
   server = http.createServer((req, res) => {
     if (req.url === '/broken-frame') { req.socket.destroy(); return; }
+    if (req.url === '/agent') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><title>Agent fixture</title><button id="del" onclick="document.title=\'deleted\'" style="margin:40px">Supprimer le compte</button>' +
+              '<button id="next" onclick="document.title=\'next\'">Next</button>');
+      return;
+    }
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
     res.setHeader('Content-Type', 'text/html');
@@ -388,6 +394,30 @@ app.whenReady().then(async () => {
   await until(() => !view.webContents.isLoading());
   assert.deepEqual(rendererErrors, [], 'renderer must initialize and navigate without uncaught errors');
   console.log('PASS: overlays, tab selection, vertical/compact layout, sidebars, split panes, window resizing and fullscreen bounds');
+  // Agent safety: main asks the user itself; a caller's confirmed flag never counts.
+  const { dialog } = require('electron');
+  const realMessageBox = dialog.showMessageBox;
+  const asked = [];
+  let answer = 0;
+  dialog.showMessageBox = async (_win, options) => { asked.push(options); return { response: answer }; };
+  await win.webContents.executeJavaScript(`navTo(${JSON.stringify(url + 'agent')})`);
+  await until(async () => !view.webContents.isLoading() && view.webContents.getTitle() === 'Agent fixture');
+  const snap = await win.webContents.executeJavaScript('novaBridge.agentSnapshot(activeId)');
+  const ref = label => snap.elements.find(e => e.label === label).ref;
+  const declined = await win.webContents.executeJavaScript(`novaBridge.agentAct(activeId, { type: 'click', ref: ${ref('Supprimer le compte')}, confirmed: true })`);
+  assert.equal(declined.declined, true, 'a declined risky click is refused even with confirmed: true');
+  await delay(300);
+  assert.equal(view.webContents.getTitle(), 'Agent fixture', 'the risky button was not clicked');
+  assert.equal(asked.length, 1);
+  answer = 1;
+  assert.equal((await win.webContents.executeJavaScript(`novaBridge.agentAct(activeId, { type: 'click', ref: ${ref('Supprimer le compte')} })`)).ok, true);
+  await until(() => view.webContents.getTitle() === 'deleted');
+  assert.equal(asked.length, 2);
+  assert.equal((await win.webContents.executeJavaScript(`novaBridge.agentAct(activeId, { type: 'click', ref: ${ref('Next')} })`)).ok, true);
+  await until(() => view.webContents.getTitle() === 'next');
+  assert.equal(asked.length, 2, 'ordinary clicks are not interrupted');
+  dialog.showMessageBox = realMessageBox;
+  console.log('PASS: agent risky steps are confirmed by the user in main, never by a caller flag');
   console.log('Rendering checks passed');
   clearTimeout(timer);
   server.close();
