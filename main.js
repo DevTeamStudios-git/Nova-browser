@@ -2494,7 +2494,41 @@ ipcMain.on('open-devtools', (e, { tabId }) => {
 });
 ipcMain.on('print-page',  (e,{tabId})=>{ const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.print(); });
 ipcMain.on('save-page',   (e,{tabId})=>{ const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) v.webContents.savePage(require('path').join(DL_DIR,'page-'+Date.now()+'.html'),'HTMLComplete').catch(()=>{}); });
-ipcMain.handle('execute-script', async (e,{tabId,code})=>{ const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(!v) return null; try{ return await v.webContents.executeJavaScript(code); }catch(err){ return null; } });
+// Page text for Read Aloud and AI Summarize. Fixed extraction code runs in an
+// isolated world, so the page's own scripts can't see or change it.
+const PAGE_TEXT = {
+  readaloud: `(() => {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.toString().trim().length > 20) return sel.toString().trim();
+    const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','IFRAME','HEADER','FOOTER','NAV']);
+    const parts = [];
+    const walk = node => {
+      if (node.nodeType === 3 && node.textContent.trim()) parts.push(node.textContent.trim());
+      if (node.nodeType === 1 && !SKIP.has(node.tagName)) node.childNodes.forEach(walk);
+    };
+    if (document.body) walk(document.body);
+    return parts.join(' ');
+  })()`,
+  article: `(() => {
+    const el = document.querySelector('article,main,[role="main"],.content,.post-content') || document.body;
+    return el ? el.innerText.slice(0, 4000) : '';
+  })()`,
+};
+const PAGE_TEXT_WORLD = 1338;
+ipcMain.handle('get-page-text', async (e, { tabId, mode } = {}) => {
+  const v = getCtx(e.sender)?.views.get(tabId);
+  const code = Object.hasOwn(PAGE_TEXT, mode) ? PAGE_TEXT[mode] : null;
+  if (!v || !code) return '';
+  try { return String(await v.webContents.executeJavaScriptInIsolatedWorld(PAGE_TEXT_WORLD, [{ code }]) || ''); } catch { return ''; }
+});
+// Running arbitrary code in a tab is a developer tool only (`npm run dev`).
+const DEV_MODE = process.argv.includes('--dev');
+ipcMain.handle('execute-script', async (e, { tabId, code } = {}) => {
+  if (!DEV_MODE) throw new Error('execute-script is only available in developer mode (npm run dev)');
+  const v = getCtx(e.sender)?.views.get(tabId);
+  if (!v) return null;
+  try { return await v.webContents.executeJavaScript(String(code)); } catch { return null; }
+});
 ipcMain.on('open-external', (e, { url }) => { if(url && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(()=>{}); });
 ipcMain.on('open-downloads-folder', () => shell.openPath(DL_DIR));
 ipcMain.on('quit-app', () => { markCleanExit(); _cleanExit = true; app.quit(); });

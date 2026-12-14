@@ -49,6 +49,9 @@ app.whenReady().then(async () => {
   const renderers = app.getAppMetrics().filter(m => m.type === 'Tab');
   assert.ok(renderers.length > 0);
   if (process.platform !== 'linux') for (const m of renderers) assert.equal(m.sandboxed, true, `renderer ${m.pid} must be sandboxed`);
+  assert.equal(await win.webContents.executeJavaScript(
+    'novaBridge.executeScript({ tabId: activeId, code: "1" }).then(() => "ran", () => "refused")'), 'refused',
+    'arbitrary scripts in tabs are developer-mode only');
   assert.ok(await win.webContents.executeJavaScript('tabs.length > 0'), 'startup initialization creates a tab');
   if (process.env.NOVA_LIVE_AUTH_CHECK === '1') {
     // Optional manual check: open the real providers' sign-in pages, then cancel.
@@ -107,6 +110,9 @@ app.whenReady().then(async () => {
     ua:navigator.userAgent, fixed:document.querySelector('.fixed').getBoundingClientRect().right
   }))()`);
   assert.equal(metrics.title, 'Layout fixture', 'failed iframe must leave its parent intact');
+  const pageText = await win.webContents.executeJavaScript(`novaBridge.getPageText({ tabId: activeId, mode: 'article' })`);
+  assert.match(pageText, /Fixed/, 'Read Aloud and Summarize get page text without running page-supplied code');
+  assert.equal(await win.webContents.executeJavaScript(`novaBridge.getPageText({ tabId: activeId, mode: 'constructor' })`), '');
   assert.equal(metrics.width, view.getBounds().width);
   assert.ok(Math.abs(metrics.height - view.getBounds().height) <= 1, 'viewport height matches native bounds within DIP rounding');
   assert.equal(metrics.grid, metrics.width / 2);

@@ -6564,20 +6564,8 @@ function startReadAloud(){
   // Get page text — inject a script into the active tab
   if(bridge){
     // We'll inject JS into the BrowserView to extract text
-    bridge.executeScript?.({ tabId: activeId, code: `
-      (function(){
-        const sel = window.getSelection?.();
-        if(sel && sel.toString().trim().length > 20) return sel.toString().trim();
-        // Extract readable text
-        const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','IFRAME','HEADER','FOOTER','NAV']);
-        const walk = (node, parts=[]) => {
-          if(node.nodeType===3 && node.textContent.trim()) parts.push(node.textContent.trim());
-          if(node.nodeType===1 && !SKIP.has(node.tagName)) node.childNodes.forEach(c=>walk(c,parts));
-          return parts;
-        };
-        return walk(document.body).join(' ');
-      })()
-    `}).then(text => _raSpeak(text||'Nothing to read on this page.'))
+    bridge.getPageText({ tabId: activeId, mode: 'readaloud' })
+      .then(text => _raSpeak(text||'Nothing to read on this page.'))
       .catch(() => _raSpeak('Could not read this page.'));
   } else {
     _raSpeak('No content available. Please navigate to a webpage first.');
@@ -8253,15 +8241,7 @@ async function _aiGetPageText() {
   const t = curTab();
   if (!t || t.url === 'nova://newtab') return '';
   try {
-    // executeScript into BrowserView to extract readable text
-    const text = await bridge?.executeScript?.({
-      tabId: t.id,
-      code: `(function(){
-        const sel = document.querySelector('article,main,[role="main"],.content,.post-content');
-        const el = sel || document.body;
-        return el ? el.innerText.slice(0, 4000) : '';
-      })()`
-    });
+    const text = await bridge?.getPageText?.({ tabId: t.id, mode: 'article' });
     return text || '';
   } catch(e) { return ''; }
 }

@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('novaBridge', {
   pictureInPicture:    d => ipcRenderer.send('picture-in-picture',  d),
   savePage:            d => ipcRenderer.send('save-page',           d),
   executeScript:       d => ipcRenderer.invoke('execute-script',    d),
+  getPageText:         d => ipcRenderer.invoke('get-page-text',     d),
   openDevTools:        d => ipcRenderer.send('open-devtools',       d),
 
   // ── History ───────────────────────────────────────────────────────────────
