@@ -359,6 +359,10 @@ app.whenReady().then(async () => {
   const closedPages = [...translatedWindow.views.values()].map(v => v.webContents);
   translatedWindow.mainWindow.destroy();
   await until(() => closedPages.every(wc => wc.isDestroyed()));
+  // Events that arrive while a closed tab tears down must not crash Nova
+  // (a WebContentsView's webContents reads as undefined once closed).
+  for (const wc of closedPages) for (const name of ['media-paused', 'media-started-playing', 'audio-state-changed', 'did-stop-loading', 'did-start-loading', 'page-title-updated'])
+    wc.emit(name, { sender: wc }, '');
   await win.webContents.executeJavaScript("novaI18n.setLanguage('unsupported');closeSettings()");
   assert.equal(await win.webContents.executeJavaScript('document.documentElement.lang'), 'en');
   await until(() => win.contentView.children.includes(view));

@@ -102,7 +102,7 @@ const attachedViews = win => win.contentView.children;
 const attachView = (win, v) => win.contentView.addChildView(v);
 const detachView = (win, v) => { if (win.contentView.children.includes(v)) win.contentView.removeChildView(v); };
 // Unlike BrowserView, a WebContentsView's page lives until it is closed.
-const closeView = v => { try { if (!v.webContents.isDestroyed()) v.webContents.close(); } catch {} };
+const closeView = v => { try { if (v.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {} };
 
 // Electron 36+ moved extension loading to session.extensions.
 const extensionsOf = ses => ses.extensions || ses;
@@ -643,6 +643,7 @@ function refreshViews(ctx) {
   });
 }
 function sendNavState(ctx, tabId, view) {
+  if (!view?.webContents || view.webContents.isDestroyed()) return;
   if (ctx.mainWindow.isDestroyed()) return;
   ctx.mainWindow.webContents.send('nav-state', {
     tabId,
@@ -675,11 +676,19 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
       plugins: true, // Chromium's PDF viewer (used when pdf.js isn't installed)
     },
   });
+  // Kept for the tab's whole life: once a WebContentsView's page is closed,
+  // view.webContents reads as undefined, but events can still arrive while it
+  // tears down. This reference stays valid and reports isDestroyed().
+  const pageWc = view.webContents;
+  // Tab handlers ignore events that arrive after the page was closed.
+  const guarded = fn => (...args) => { if (!pageWc.isDestroyed()) return fn(...args); };
+  const onPage = (event, fn) => pageWc.on(event, guarded(fn));
+  const oncePage = (event, fn) => pageWc.once(event, guarded(fn));
   const initialZoom = zoom > 0 && zoom <= 3 ? zoom : zoom / 100;
   // Match Chromium's default page canvas instead of revealing Nova's placeholder.
   view.setBackgroundColor('#ffffff');
-  view.webContents.setZoomFactor(Number.isFinite(initialZoom) && initialZoom > 0 ? Math.max(0.3, Math.min(initialZoom, 3)) : 1);
-  view.webContents.setUserAgent(CHROME_UA);
+  pageWc.setZoomFactor(Number.isFinite(initialZoom) && initialZoom > 0 ? Math.max(0.3, Math.min(initialZoom, 3)) : 1);
+  pageWc.setUserAgent(CHROME_UA);
   // YouTube checks session-level UA too
   ses.setUserAgent(CHROME_UA);
   // All bounds are managed by repositionView, including split panes and overlays.
@@ -691,9 +700,9 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   view._awaitingPaint = !!holdPaint;
   view.setBounds(view._awaitingPaint ? parkedBounds(ctx, 'full') : getContentBounds(ctx));
   const reveal = () => {
-    if (!view._awaitingPaint || view.webContents.isDestroyed()) return;
+    if (!view._awaitingPaint || pageWc.isDestroyed()) return;
     // Navigation that produced no page (e.g. a link that only starts a download)
-    if (!view.webContents.getURL()) {
+    if (!pageWc.getURL()) {
       clearTimeout(view._revealTimer);
       if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('keyboard-shortcut', { action: 'go-newtab', tabId });
       return;
@@ -711,30 +720,30 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   };
   view._reveal = reveal;
   // Ctrl+wheel and touchpad pinch zoom, like Chrome
-  view.webContents.on('zoom-changed', (_e, dir) => {
+  onPage('zoom-changed', (_e, dir) => {
     const steps = [0.25,0.33,0.5,0.67,0.75,0.8,0.9,1,1.1,1.25,1.5,1.75,2,2.5,3,4,5];
-    const cur = view.webContents.getZoomFactor();
+    const cur = pageWc.getZoomFactor();
     const z = dir === 'in' ? (steps.find(s => s > cur + 0.001) ?? 5) : ([...steps].reverse().find(s => s < cur - 0.001) ?? 0.25);
-    view.webContents.setZoomFactor(z);
+    pageWc.setZoomFactor(z);
     if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('zoom-changed', { tabId, zoom: Math.round(z * 100) });
   });
-  view.webContents.once('did-finish-load', () => { try { view.webContents.setVisualZoomLevelLimits(1, 3); } catch {} });
+  oncePage('did-finish-load', () => { try { pageWc.setVisualZoomLevelLimits(1, 3); } catch {} });
   // Hovered link → URL bubble at the bottom-left (Chrome's status bubble)
-  view.webContents.on('update-target-url', (_e, u) => {
-    if (!view.webContents.isDestroyed()) view.webContents.send('nova-link-bubble', u || '');
+  onPage('update-target-url', (_e, u) => {
+    if (!pageWc.isDestroyed()) pageWc.send('nova-link-bubble', u || '');
   });
   if (view._awaitingPaint) view._revealTimer = setTimeout(reveal, 15000); // never hold forever
-  view.webContents.on('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
-  view.webContents.on('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
+  onPage('dom-ready', () => setTimeout(reveal, 60));         // first document is ready to paint
+  onPage('did-navigate', () => {                             // committed: reveal soon even if dom-ready is slow
     clearTimeout(view._revealTimer); view._revealTimer = setTimeout(reveal, 700);
   });
-  view.webContents.on('did-stop-loading', reveal);
+  onPage('did-stop-loading', reveal);
   // No setAutoResize: bounds are always set explicitly (repositionView). Auto-resize
   // scaled the page down to nothing when the window was minimized.
 
   // Renderer killed (crash, out of memory, Windows reclaiming memory while minimized):
   // without this the tab stayed a blank placeholder until the user reloaded by hand.
-  view.webContents.on('render-process-gone', (_e, details) => {
+  onPage('render-process-gone', (_e, details) => {
     if (details.reason === 'clean-exit') return;
     console.warn(`[Nova] Tab ${tabId} renderer gone: ${details.reason} (${details.exitCode})`);
     const now = Date.now();
@@ -742,7 +751,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     view._crashTimes.push(now);
     if (view._crashTimes.length > 3) return; // crash loop — leave it for the user to reload
     if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) {
-      setTimeout(() => { if (!view.webContents.isDestroyed()) view.webContents.reload(); }, 300);
+      setTimeout(() => { if (!pageWc.isDestroyed()) pageWc.reload(); }, 300);
     } else {
       view._needsReload = true; // reload when the user switches back to it
     }
@@ -750,7 +759,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
 
   const send = (ch, d) => { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send(ch, d); };
 
-  view.webContents.on('did-navigate', (e, u) => {
+  onPage('did-navigate', (e, u) => {
     // Our own error page is a data: URL — keep showing the URL that failed, and keep it out of history
     if (u && u.startsWith('data:') && view._errorUrl) {
       send('tab-navigated', { tabId, url: view._errorUrl, title: 'Page unavailable' });
@@ -760,30 +769,30 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     view._errorUrl = null;
     const doc = docFileForViewerURL(u);
     if (doc) u = doc.url; // show the document, not the viewer
-    const title = view.webContents.getTitle();
+    const title = pageWc.getTitle();
     send('tab-navigated', { tabId, url: u, title });
     sendNavState(ctx, tabId, view);
     if (!tabIsPrivate && u && !/^(about|chrome|devtools|data|blob):/i.test(u))
       pushHistory(u, title, null, tabIsPrivate);
   });
-  view.webContents.on('did-navigate-in-page', (e, u, isMainFrame) => {
+  onPage('did-navigate-in-page', (e, u, isMainFrame) => {
     if (!isMainFrame) return;
-    send('tab-navigated', { tabId, url: u, title: view.webContents.getTitle() });
+    send('tab-navigated', { tabId, url: u, title: pageWc.getTitle() });
     sendNavState(ctx, tabId, view);
   });
-  view.webContents.on('page-title-updated', (e, t) => {
+  onPage('page-title-updated', (e, t) => {
     if (view._errorUrl) return;
     send('tab-title-updated', { tabId, title: t });
-    if (!tabIsPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.title = t; writeJ(HIST_FILE, history); } }
+    if (!tabIsPrivate) { const h = history.find(x => x.url === pageWc.getURL()); if (h) { h.title = t; writeJ(HIST_FILE, history); } }
   });
-  view.webContents.on('page-favicon-updated', (e, favs) => {
+  onPage('page-favicon-updated', (e, favs) => {
     if (!favs[0]) return;
     send('tab-favicon-updated', { tabId, favicon: favs[0] });
-    if (!tabIsPrivate) { const h = history.find(x => x.url === view.webContents.getURL()); if (h) { h.favicon = favs[0]; writeJ(HIST_FILE, history); } }
+    if (!tabIsPrivate) { const h = history.find(x => x.url === pageWc.getURL()); if (h) { h.favicon = favs[0]; writeJ(HIST_FILE, history); } }
   });
-  view.webContents.on('did-start-loading',   ()    => send('tab-loading', { tabId, loading: true  }));
-  view.webContents.on('did-stop-loading',    ()    => { send('tab-loading', { tabId, loading: false }); sendNavState(ctx, tabId, view); });
-  view.webContents.on('did-fail-load', (e, code, desc, failUrl, isMainFrame) => {
+  onPage('did-start-loading',   ()    => send('tab-loading', { tabId, loading: true  }));
+  onPage('did-stop-loading',    ()    => { send('tab-loading', { tabId, loading: false }); sendNavState(ctx, tabId, view); });
+  onPage('did-fail-load', (e, code, desc, failUrl, isMainFrame) => {
     if (!isMainFrame) return; // A failed embed must not replace its parent page.
     // -3 = ERR_ABORTED (user nav/redirect), 0 = no error — ignore both
     if (code === -3 || code === 0) return;
@@ -791,7 +800,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     if (!failUrl || !/^https?:\/\//i.test(failUrl)) return;
     const errorPage = generateErrorPage(code, desc, failUrl);
     view._errorUrl = failUrl;
-    view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorPage)).catch(() => {});
+    pageWc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorPage)).catch(() => {});
     send('tab-navigated', { tabId, url: failUrl, title: 'Page unavailable' });
     send('tab-loading', { tabId, loading: false });
     // Dead VPN proxy: switch proxy (or go direct) and retry this tab automatically
@@ -800,17 +809,17 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
       vpnCheckOrFailover(ctx, vpnState.get(ctx.id));
     }
   });
-  view.webContents.on('found-in-page', (e, r) => {
+  onPage('found-in-page', (e, r) => {
     send('find-result', { tabId, active: r.activeMatchOrdinal, total: r.matches });
   });
-  view.webContents.on('audio-state-changed', () => {
-    send('tab-audio', { tabId, audible: view.webContents.isCurrentlyAudible(), muted: view.webContents.isAudioMuted() });
+  onPage('audio-state-changed', () => {
+    if (!pageWc.isDestroyed()) send('tab-audio', { tabId, audible: pageWc.isCurrentlyAudible(), muted: pageWc.isAudioMuted() });
   });
 
   // Context menu — same entries and order as Chrome
-  view.webContents.on('context-menu', (e, p) => {
+  onPage('context-menu', (e, p) => {
     const { clipboard } = require('electron');
-    const wc = view.webContents;
+    const wc = pageWc;
     const items = [];
     const sep = () => { if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' }); };
     // Media element under the pointer (p.x/p.y are in view pixels)
@@ -899,14 +908,14 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // Keyboard, Chrome's model: a few browser shortcuts are reserved and never reach
   // the page; the rest go to the page first and come back through preload-page.js
   // ('page-shortcut') only when the page did not handle them.
-  view.webContents.on('before-input-event', (e, input) => {
+  onPage('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     // Esc stops an AI app that is controlling Nova (not keys the AI itself sends)
     if (input.key === 'Escape' && mcp?.busy() && !mcpKeysInFlight) { mcp.control.pause(); e.preventDefault(); return; }
     const ctrl = input.control || input.meta;
     const key  = input.key;
     const lower = key.length === 1 ? key.toLowerCase() : key;
-    const wc = view.webContents;
+    const wc = pageWc;
     const fwd = () => { e.preventDefault(); send('forward-key', { key, code: input.code, ctrl: input.control, meta: input.meta, shift: input.shift, alt: input.alt, tabId }); };
     const zoomTo = z => { z = Math.max(0.25, Math.min(z, 5)); wc.setZoomFactor(z); send('zoom-changed', { tabId, zoom: Math.round(z * 100) }); };
 
@@ -936,18 +945,18 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     // Block the dev secret URL — never navigate to it, just ignore
     if (u.toLowerCase().includes('nova-d.access')) return;
     if (u === 'about:blank' || u.startsWith('about:')) {
-      view.webContents.loadURL(u).catch(() => {});
+      pageWc.loadURL(u).catch(() => {});
     } else if (u.startsWith('view-source:')) {
-      view.webContents.loadURL(u).catch(() => {});
+      pageWc.loadURL(u).catch(() => {});
     } else {
-      view.webContents.loadURL(resolveDocURL(u)).catch(() => {});
+      pageWc.loadURL(resolveDocURL(u)).catch(() => {});
     }
   };
   // ── Allow YouTube age gates and auth to navigate freely ─────────────────
-  view.webContents.on('will-navigate', (event, navUrl) => {
+  onPage('will-navigate', (event, navUrl) => {
     // Links to local documents open in Nova's viewer/editor
     const viewer = docViewerURL(navUrl);
-    if (viewer) { event.preventDefault(); view.webContents.loadURL(viewer).catch(() => {}); }
+    if (viewer) { event.preventDefault(); pageWc.loadURL(viewer).catch(() => {}); }
     // All other blocking happens at the webRequest level via isBlocked()
   });
 
@@ -956,10 +965,10 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ── beforeunload / will-prevent-unload ───────────────────────────────────
   // The decision must be made synchronously: calling event.preventDefault()
   // ALLOWS the unload; doing nothing keeps the user on the page.
-  view.webContents.on('will-prevent-unload', (event) => {
+  onPage('will-prevent-unload', (event) => {
     if (ctx.mainWindow.isDestroyed()) { event.preventDefault(); return; }
     let host = '';
-    try { host = new URL(view.webContents.getURL()).hostname; } catch {}
+    try { host = new URL(pageWc.getURL()).hostname; } catch {}
     const choice = dialog.showMessageBoxSync(ctx.mainWindow, {
       type: 'question',
       buttons: ['Leave', 'Stay'],
@@ -974,7 +983,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ── New window / popup handler ────────────────────────────────────────────
   // YouTube and other sites may open auth flows in new windows
   // We intercept and open as a tab in Nova instead
-  view.webContents.setWindowOpenHandler(({ url, disposition, features }) => {
+  pageWc.setWindowOpenHandler(({ url, disposition, features }) => {
     // Script popups (window.open with a size, e.g. "Sign in with Google") need a real
     // window: the site talks to it through window.opener. Chrome does the same.
     if (disposition === 'new-window' && features) {
@@ -988,7 +997,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     send('open-url-new-tab', { url, background: disposition === 'background-tab' });
     return { action: 'deny' };
   });
-  view.webContents.on('did-create-window', child => {
+  onPage('did-create-window', child => {
     child.setMenuBarVisibility(false);
     const cwc = child.webContents;
     cwc.setUserAgent(CHROME_UA);
@@ -1005,7 +1014,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ── Certificate error ─────────────────────────────────────────────────────
   // Like Chrome: an invalid certificate stops the load (Nova shows its error page).
   // Local development hosts are the only exception.
-  view.webContents.on('certificate-error', (event, url, error, certificate, callback) => {
+  onPage('certificate-error', (event, url, error, certificate, callback) => {
     let host = '';
     try { host = new URL(url).hostname; } catch {}
     if (isLocalHost(host)) { event.preventDefault(); callback(true); return; }
@@ -1014,23 +1023,23 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   });
 
   // ── Media playback state ──────────────────────────────────────────────────
-  view.webContents.on('media-started-playing', () => {
-    send('tab-audio', { tabId, audible: true,  muted: view.webContents.isAudioMuted() });
+  onPage('media-started-playing', () => {
+    if (!pageWc.isDestroyed()) send('tab-audio', { tabId, audible: true,  muted: pageWc.isAudioMuted() });
   });
-  view.webContents.on('media-paused', () => {
-    send('tab-audio', { tabId, audible: false, muted: view.webContents.isAudioMuted() });
+  onPage('media-paused', () => {
+    if (!pageWc.isDestroyed()) send('tab-audio', { tabId, audible: false, muted: pageWc.isAudioMuted() });
   });
 
   // ── Cursor change (for status bar) ────────────────────────────────────────
-  view.webContents.on('cursor-changed', (event, type, image) => {
+  onPage('cursor-changed', (event, type, image) => {
     if (type === 'pointer') send('cursor-changed', { cursor: 'pointer', tabId });
     else if (type === 'default') send('cursor-changed', { cursor: 'default', tabId });
   });
 
   // ── Reader mode availability ──────────────────────────────────────────────
-  view.webContents.on('did-stop-loading', () => {
+  onPage('did-stop-loading', () => {
     // Check if the page has readable content (article-like)
-    view.webContents.executeJavaScript(`
+    pageWc.executeJavaScript(`
       (function(){
         const article = document.querySelector('article, [role="article"], .article, .post-content, main');
         const paragraphs = document.querySelectorAll('p');
