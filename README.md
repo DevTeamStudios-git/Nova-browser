@@ -47,6 +47,13 @@ Follow mode, guests open the host's tabs. Sessions, members and chat are stored
 in Supabase and visible only to members; presence, cursors and tab sync use a
 private Realtime channel. Only URLs, tab titles and pointer positions are shared.
 
+**Site permissions**: sites must ask before using the camera, microphone, location,
+notifications, clipboard reading, screen capture or an app on your computer. Nova
+asks you in its own prompt (Block is the default) and remembers the answer per site
+unless you untick "Remember for this site"; private windows never save one. Change
+or reset decisions in the site's Site settings. USB, HID, serial and Bluetooth
+devices are refused for now.
+
 **AI browser control** is off by default. Settings → AI Assistant → "Let Nova AI
 control tabs" adds an Agent button to the AI panel. The model proposes a plan,
 you approve it, and it then acts in the current tab with real clicks and typing

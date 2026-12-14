@@ -8,6 +8,7 @@ const path  = require('path');
 const fs    = require('fs');
 const { requestAI } = require('./ai-request');
 const agentGuard = require('./agent-guard');
+const sitePermissions = require('./site-permissions');
 const { startUIServer } = require('./ui-server');
 const { pathToFileURL, fileURLToPath } = require('url');
 
@@ -994,17 +995,8 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     });
   });
 
-  // ── Permission request + check handlers ─────────────────────────────────────
-  // setPermissionRequestHandler: called when site requests a permission
-  // setPermissionCheckHandler:   called when site checks if permission is granted
-  // Both are needed for YouTube autoplay, WebAuthn/passkeys, etc.
-  const permSes = ses;
-
-  // Grant ALL permissions — Nova is a full browser, sites manage their own UI
-  permSes.setPermissionRequestHandler((wc, permission, callback) => callback(true));
-  permSes.setPermissionCheckHandler(() => true);
-  // Device permissions (WebBluetooth, WebUSB, WebHID)
-  if (permSes.setDevicePermissionHandler) permSes.setDevicePermissionHandler(() => true);
+  // Sites ask before using the camera, location, notifications… (see installPermissions)
+  installPermissions(ses);
 
   // ── Certificate error ─────────────────────────────────────────────────────
   // Like Chrome: an invalid certificate stops the load (Nova shows its error page).
@@ -1798,14 +1790,56 @@ ipcMain.handle('get-site-permissions', (e, { origin }) => {
   return origin ? (sitePerms[origin] || {}) : sitePerms;
 });
 
-ipcMain.handle('set-site-permission', (e, { origin, permission, state }) => {
-  if (!sitePerms[origin]) sitePerms[origin] = {};
+ipcMain.handle('set-site-permission', (e, { origin, permission, state } = {}) => {
+  if (!getCtx(e.sender)) return { ok: false };
+  if (typeof origin !== 'string' || !origin || typeof permission !== 'string' || !['granted', 'denied', 'ask'].includes(state)) return { ok: false };
+  if (!Object.hasOwn(sitePerms, origin)) sitePerms[origin] = {};
   sitePerms[origin][permission] = state; // 'granted' | 'denied' | 'ask'
   saveSitePerms();
   return { ok: true };
 });
 
-ipcMain.handle('clear-site-permissions', (e, { origin }) => {
+// Every session (tabs, private windows, the sidebar, sign-in windows) gets the
+// same rules. Decisions are saved per site, except in private sessions, where
+// they last until the window closes.
+const permissionManagers = new WeakMap();
+function windowForContents(wc) {
+  const owner = findViewOwner(wc);
+  if (owner) return owner.ctx.mainWindow;
+  return BrowserWindow.fromWebContents(wc.hostWebContents || wc) || BrowserWindow.getFocusedWindow();
+}
+function installPermissions(ses) {
+  if (!ses || permissionManagers.has(ses)) return;
+  const persistent = ses.isPersistent();
+  const memory = {};
+  const store = persistent
+    ? { get: host => Object.hasOwn(sitePerms, host) ? sitePerms[host] : null,
+        set: (host, id, state) => { if (!Object.hasOwn(sitePerms, host)) sitePerms[host] = {}; sitePerms[host][id] = state; saveSitePerms(); } }
+    : { get: host => Object.hasOwn(memory, host) ? memory[host] : null,
+        set: (host, id, state) => { if (!Object.hasOwn(memory, host)) memory[host] = {}; memory[host][id] = state; } };
+  const manager = sitePermissions.createPermissionManager({
+    store, canRemember: persistent,
+    ask: async ({ webContents, host, ids, canRemember }) => {
+      const win = windowForContents(webContents);
+      if (!win || win.isDestroyed()) return { allow: false };
+      let lang = 'en';
+      try { lang = String(await win.webContents.executeJavaScript('window.novaI18n?.getLanguage?.() || "en"')); } catch {}
+      const r = await dialog.showMessageBox(win, sitePermissions.promptOptions({ host, ids, lang, canRemember }));
+      return { allow: r.response === 1, remember: !!r.checkboxChecked };
+    },
+  });
+  permissionManagers.set(ses, manager);
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    manager.request(wc, permission, details).then(callback, () => callback(false));
+  });
+  ses.setPermissionCheckHandler((wc, permission, origin, details) => manager.check(wc, permission, origin, details));
+  ses.setDevicePermissionHandler?.(() => false); // no USB/HID/serial/Bluetooth chooser yet
+}
+app.on('session-created', installPermissions);
+app.whenReady().then(() => installPermissions(session.defaultSession));
+
+ipcMain.handle('clear-site-permissions', (e, { origin } = {}) => {
+  if (!getCtx(e.sender)) return { ok: false };
   if (origin) delete sitePerms[origin];
   else sitePerms = {};
   saveSitePerms();

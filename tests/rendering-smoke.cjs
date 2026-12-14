@@ -399,7 +399,7 @@ app.whenReady().then(async () => {
   const realMessageBox = dialog.showMessageBox;
   const asked = [];
   let answer = 0;
-  dialog.showMessageBox = async (_win, options) => { asked.push(options); return { response: answer }; };
+  dialog.showMessageBox = async (_win, options) => { asked.push(options); return { response: answer, checkboxChecked: true }; };
   await win.webContents.executeJavaScript(`navTo(${JSON.stringify(url + 'agent')})`);
   await until(async () => !view.webContents.isLoading() && view.webContents.getTitle() === 'Agent fixture');
   const snap = await win.webContents.executeJavaScript('novaBridge.agentSnapshot(activeId)');
@@ -416,7 +416,30 @@ app.whenReady().then(async () => {
   assert.equal((await win.webContents.executeJavaScript(`novaBridge.agentAct(activeId, { type: 'click', ref: ${ref('Next')} })`)).ok, true);
   await until(() => view.webContents.getTitle() === 'next');
   assert.equal(asked.length, 2, 'ordinary clicks are not interrupted');
+  // Site permissions: a site must ask; Block is remembered; Allow is remembered.
+  const site = new URL(url).hostname;
+  const askPermission = () => view.webContents.executeJavaScript('Notification.requestPermission()', true);
+  answer = 0;
+  assert.equal(await askPermission(), 'denied', 'a site gets nothing until the user allows it');
+  assert.equal(asked.length, 3);
+  assert.match(asked[2].message, new RegExp(site.replaceAll('.', '\\.')));
+  assert.deepEqual(await win.webContents.executeJavaScript(`novaBridge.getSitePermissions({ origin: ${JSON.stringify(site)} })`), { notifications: 'denied' });
+  assert.equal(await askPermission(), 'denied');
+  assert.equal(asked.length, 3, 'a remembered block is not asked again');
+  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+  answer = 1;
+  assert.equal(await askPermission(), 'granted');
+  assert.equal(await view.webContents.executeJavaScript('Notification.permission'), 'granted');
+  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+  // Electron's check handler is yes/no, so an undecided site reads 'denied' until it asks.
+  assert.equal(await view.webContents.executeJavaScript('Notification.permission'), 'denied', 'clearing the site removes the grant');
+  answer = 0;
+  assert.equal(await askPermission(), 'denied');
+  assert.equal(asked.length, 5, 'a cleared site is asked again');
+  await win.webContents.executeJavaScript(`novaBridge.clearSitePermissions({ origin: ${JSON.stringify(site)} })`);
+  assert.equal(await win.webContents.executeJavaScript(`novaBridge.setSitePermission({ origin: 'x.example', permission: 'camera', state: 'yes' })`).then(r => r.ok), false);
   dialog.showMessageBox = realMessageBox;
+  console.log('PASS: site permissions are asked, remembered per site and cleared');
   console.log('PASS: agent risky steps are confirmed by the user in main, never by a caller flag');
   console.log('Rendering checks passed');
   clearTimeout(timer);

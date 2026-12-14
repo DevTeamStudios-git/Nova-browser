@@ -39,6 +39,7 @@
       "live.js",
       "agent.js",
       "agent-guard.js",
+      "site-permissions.js",
       "auth-confirmed.html",
       "storage-migration.html",
       "doc-viewer.html"
