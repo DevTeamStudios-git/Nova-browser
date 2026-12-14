@@ -112,10 +112,14 @@
     const copy = (text, btn) => navigator.clipboard.writeText(text).then(() => { btn.textContent = t('Copied'); setTimeout(() => { btn.textContent = t('Copy'); }, 1500); });
     const cmdBtn = h('button', { class: 'sp-btn', text: t('Copy') }); cmdBtn.onclick = () => copy(command, cmdBtn);
     const keyBtn = h('button', { class: 'sp-btn', text: t('Copy') }); keyBtn.onclick = () => copy(r.token, keyBtn);
+    const json = JSON.stringify({ mcpServers: { nova: { type: 'http', url, headers: { Authorization: `Bearer ${r.token}` } } } }, null, 2);
+    const jsonBtn = h('button', { class: 'sp-btn', text: t('Copy') }); jsonBtn.onclick = () => copy(json, jsonBtn);
     newEl.replaceChildren(
       h('div', { class: 'sp-mcp-new-title', text: t('{app} is connected. Copy its key now: Nova will not show it again.', { app: r.client.name }) }),
       h('div', { class: 'sp-mcp-new-label', text: t('For Claude Code, run:') }),
       h('div', { class: 'sp-mcp-code' }, h('code', { text: command }), cmdBtn),
+      h('div', { class: 'sp-mcp-new-label', text: t('Or save this as .mcp.json in a project folder (Claude Code, including the Code tab of the Claude desktop app):') }),
+      h('div', { class: 'sp-mcp-code' }, h('code', { class: 'sp-mcp-json', text: json }), jsonBtn),
       h('div', { class: 'sp-mcp-new-label', text: t('Other apps: address {url}, header Authorization: Bearer and this key', { url }) }),
       h('div', { class: 'sp-mcp-code' }, h('code', { text: r.token }), keyBtn),
       h('button', { class: 'sp-btn', text: t('Done'), onclick: () => newEl.replaceChildren() }));

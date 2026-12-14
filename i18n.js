@@ -310,6 +310,7 @@ Copied|Copié|Copiado|Kopiert|コピーしました|Copiado
 Done|Terminé|Listo|Fertig|完了|Concluído
 Remove|Retirer|Quitar|Entfernen|削除|Remover
 Show|Afficher|Mostrar|Anzeigen|表示|Mostrar
+Or save this as .mcp.json in a project folder (Claude Code, including the Code tab of the Claude desktop app):|Ou enregistrez ceci sous .mcp.json dans un dossier de projet (Claude Code, y compris l’onglet Code de l’application Claude) :|O guarda esto como .mcp.json en una carpeta de proyecto (Claude Code, incluida la pestaña Code de la aplicación Claude):|Oder speichern Sie dies als .mcp.json in einem Projektordner (Claude Code, auch im Code-Tab der Claude-App):|または、プロジェクトフォルダーに .mcp.json として保存します（Claude Code、Claude デスクトップアプリの Code タブを含む）:|Ou guarde isto como .mcp.json numa pasta de projeto (Claude Code, incluindo o separador Code da aplicação Claude):
 `.trim().split('\n').map(row => row.split('|'));
   const catalog = new Map(rows.map(row => [row[0], row]));
   for (const [label, key] of [['Privacy','PRIVACY & SECURITY'],['Files & Tools','FILES & TOOLS'],['Account','ACCOUNT']]) {
