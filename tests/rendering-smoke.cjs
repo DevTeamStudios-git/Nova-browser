@@ -148,7 +148,7 @@ app.whenReady().then(async () => {
   const beforePopup = view.getBounds();
   const beforeViewport = await view.webContents.executeJavaScript('({width:innerWidth,height:innerHeight,scroll:scrollY})');
   await win.webContents.executeJavaScript("document.getElementById('privbtn').click()");
-  await until(() => ctx._popupOpen && win.getBrowserViews().length === 0);
+  await until(() => ctx._popupOpen && win.contentView.children.length === 0);
   assert.deepEqual(view.getBounds(), beforePopup, 'Privacy Dashboard must not push or shrink the web page');
   assert.deepEqual(await view.webContents.executeJavaScript('({width:innerWidth,height:innerHeight,scroll:scrollY})'), beforeViewport);
   const popup = await win.webContents.executeJavaScript(`(() => {
@@ -169,33 +169,33 @@ app.whenReady().then(async () => {
   fs.mkdirSync(output, {recursive:true});
   fs.writeFileSync(path.join(output, 'privacy-popup.png'), (await win.webContents.capturePage()).toPNG());
   await win.webContents.executeJavaScript("document.querySelector('#browser-popup-frame img').click()");
-  await until(() => !ctx._popupOpen && win.getBrowserViews().includes(view));
+  await until(() => !ctx._popupOpen && win.contentView.children.includes(view));
   assert.deepEqual(view.getBounds(), beforePopup);
   await until(() => win.webContents.executeJavaScript("!document.querySelector('#browser-popup-frame img')"));
   // Exercise both capture cancellation and switching directly between toolbar panels.
   await win.webContents.executeJavaScript("document.getElementById('privbtn').click();closePanels()");
   await delay(150);
-  assert.ok(win.getBrowserViews().includes(view));
+  assert.ok(win.contentView.children.includes(view));
   await win.webContents.executeJavaScript("document.getElementById('privbtn').click()");
-  await until(() => ctx._popupOpen && win.getBrowserViews().length === 0);
+  await until(() => ctx._popupOpen && win.contentView.children.length === 0);
   await win.webContents.executeJavaScript("document.getElementById('histbtn').click()");
   await delay(150);
   assert.deepEqual(view.getBounds(), beforePopup);
   await win.webContents.executeJavaScript('closePanels()');
-  await until(() => !ctx._popupOpen && win.getBrowserViews().includes(view));
+  await until(() => !ctx._popupOpen && win.contentView.children.includes(view));
   console.log('PASS: actual Privacy Dashboard open/close, painted page preview, stable viewport, outside click and panel switching');
 
   await win.webContents.executeJavaScript("openSettings('general')");
-  await until(() => ctx._overlayOpen && win.getBrowserViews().length === 0);
+  await until(() => ctx._overlayOpen && win.contentView.children.length === 0);
   send('overlay-hide'); // An unrelated dialog must not uncover Settings.
   api.showView(ctx, ctx.activeViewId);
-  assert.equal(win.getBrowserViews().length, 0, 'Settings owns page visibility until it closes');
+  assert.equal(win.contentView.children.length, 0, 'Settings owns page visibility until it closes');
   await win.webContents.executeJavaScript('openAI();closeAI()');
   await delay(250);
-  assert.equal(win.getBrowserViews().length, 0, 'closing the AI sidebar must not uncover Settings');
+  assert.equal(win.contentView.children.length, 0, 'closing the AI sidebar must not uncover Settings');
   fs.writeFileSync(path.join(output, 'settings.png'), (await win.webContents.capturePage()).toPNG());
   await win.webContents.executeJavaScript('closeSettings();openAI()');
-  await until(() => win.getBrowserViews().includes(view) && view.getBounds().width === win.getContentSize()[0] - 380);
+  await until(() => win.contentView.children.includes(view) && view.getBounds().width === win.getContentSize()[0] - 380);
   assert.equal(ctx._overlayOpen, false);
 
   const originalFetch = net.fetch;
@@ -235,9 +235,9 @@ app.whenReady().then(async () => {
   assert.equal(await win.webContents.executeJavaScript("getAIKey('openai')"), 'test-only-openai');
   await win.webContents.executeJavaScript("document.querySelector('#nova-dialog-overlay .ndlg-btn.primary').click()");
   await delay(100);
-  assert.equal(win.getBrowserViews().length, 0, 'dismissing the key-saved dialog must keep Settings above the page');
+  assert.equal(win.contentView.children.length, 0, 'dismissing the key-saved dialog must keep Settings above the page');
   await win.webContents.executeJavaScript('closeSettings()');
-  await until(() => win.getBrowserViews().includes(view));
+  await until(() => win.contentView.children.includes(view));
   const beforeSend = aiRequests.length;
   await win.webContents.executeJavaScript(`document.getElementById('ai-model-sel').value='openai';document.getElementById('ai-input').value='Test the Send button';document.getElementById('ai-send-btn').click()`);
   await until(() => win.webContents.executeJavaScript('!_aiTyping'));
@@ -273,12 +273,12 @@ app.whenReady().then(async () => {
   const beforeOverlay = view.getBounds();
   send('overlay-show');
   // Dimmed dialogs first paint a copy of the page, then detach it
-  await until(() => win.getBrowserViews().length === 0);
+  await until(() => win.contentView.children.length === 0);
   assert.deepEqual(view.getBounds(), beforeOverlay, 'overlay must not resize the document');
   api.showView(ctx, ctx.activeViewId);
-  assert.equal(win.getBrowserViews().length, 0, 'tab selection must respect overlays');
+  assert.equal(win.contentView.children.length, 0, 'tab selection must respect overlays');
   send('overlay-hide');
-  assert.ok(win.getBrowserViews().includes(view));
+  assert.ok(win.contentView.children.includes(view));
   await win.webContents.executeJavaScript('applyVerticalTabs(true)');
   await until(() => view.getBounds().x === 220);
   let chrome = await win.webContents.executeJavaScript(`({left:document.getElementById('navbar').getBoundingClientRect().left,bottom:document.getElementById('navbar').getBoundingClientRect().bottom})`);
@@ -297,11 +297,11 @@ app.whenReady().then(async () => {
   assert.equal(right.x + right.width, win.getContentSize()[0] - 380);
   send('overlay-show');
   send('split-divider-drag', { ratio: 0.7 });
-  await until(() => win.getBrowserViews().length === 0);
+  await until(() => win.contentView.children.length === 0);
   send('overlay-hide');
-  assert.equal(win.getBrowserViews().length, 2);
+  assert.equal(win.contentView.children.length, 2);
   send('split-close');
-  assert.equal(win.getBrowserViews().length, 1);
+  assert.equal(win.contentView.children.length, 1);
   send('resize-sidebar', { sidebarWidth: 0 });
   await win.webContents.executeJavaScript('applyVerticalTabs(false)');
   await until(() => view.getBounds().x === 0);
@@ -323,7 +323,7 @@ app.whenReady().then(async () => {
     assert.equal(translated.language, language);
     assert.equal(translated.stored, language);
     assert.ok(translated.text.includes(label), `settings text translates to ${language}`);
-    assert.equal(win.getBrowserViews().length, 0, 'translation must not uncover the web page');
+    assert.equal(win.contentView.children.length, 0, 'translation must not uncover the web page');
   }
   await win.webContents.executeJavaScript("novaI18n.setLanguage('fr')");
   await delay(200);
@@ -332,10 +332,14 @@ app.whenReady().then(async () => {
   await until(() => !translatedWindow.mainWindow.webContents.isLoading());
   assert.equal(await translatedWindow.mainWindow.webContents.executeJavaScript('document.documentElement.lang'), 'fr');
   assert.equal(await translatedWindow.mainWindow.webContents.executeJavaScript("document.getElementById('sp-browser-lang').value"), 'fr');
+  await translatedWindow.mainWindow.webContents.executeJavaScript(`addTab(${JSON.stringify(url)})`);
+  await until(() => translatedWindow.views.size > 0);
+  const closedPages = [...translatedWindow.views.values()].map(v => v.webContents);
   translatedWindow.mainWindow.destroy();
+  await until(() => closedPages.every(wc => wc.isDestroyed()));
   await win.webContents.executeJavaScript("novaI18n.setLanguage('unsupported');closeSettings()");
   assert.equal(await win.webContents.executeJavaScript('document.documentElement.lang'), 'en');
-  await until(() => win.getBrowserViews().includes(view));
+  await until(() => win.contentView.children.includes(view));
 
   const legacyWindow = new BrowserWindow({show:false,webPreferences:{nodeIntegration:false,contextIsolation:true}});
   await legacyWindow.loadFile(path.join(root, 'storage-migration.html'));
@@ -361,7 +365,7 @@ app.whenReady().then(async () => {
   console.log('PASS: usable sign-in origin, legacy preference migration, Supabase sign-in routing, Live and Agent wiring, theme, six UI languages and persisted language in a new window');
   await win.webContents.executeJavaScript("navTo('nova://newtab')");
   await until(() => ctx.activeViewId === null);
-  assert.equal(win.getBrowserViews().length, 0, 'new tab page must not be covered by an old web view');
+  assert.equal(win.contentView.children.length, 0, 'new tab page must not be covered by an old web view');
   await win.webContents.executeJavaScript(`navTo(${JSON.stringify(url)})`);
   await until(() => ctx.activeViewId !== null);
   assert.equal(ctx.views.get(ctx.activeViewId), view, 'returning from the new tab page reuses the web view');

@@ -2,7 +2,7 @@
 // Must be before app import calls
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1';
 
-const { app, BrowserWindow, ipcMain, session, BrowserView, Menu, shell, dialog, net, safeStorage, protocol: _protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, session, WebContentsView, Menu, shell, dialog, net, safeStorage, protocol: _protocol } = require('electron');
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch(e) { return '1.1.0'; } })();
 const path  = require('path');
 const fs    = require('fs');
@@ -92,6 +92,14 @@ app.commandLine.appendSwitch('enable-features',
 // Hardware video: use Chromium defaults — manual GPU flags cause crashes
 // enable-gpu-rasterization and ignore-gpu-blocklist removed (caused GPU state invalid error)
 // enable-zero-copy removed — caused 'GPU state invalid after WaitForGetOffsetInRange' crash
+
+// Tab pages are WebContentsViews in the window's contentView. Adding a view
+// that is already there moves it to the top, like Chrome's z-order.
+const attachedViews = win => win.contentView.children;
+const attachView = (win, v) => win.contentView.addChildView(v);
+const detachView = (win, v) => { if (win.contentView.children.includes(v)) win.contentView.removeChildView(v); };
+// Unlike BrowserView, a WebContentsView's page lives until it is closed.
+const closeView = v => { try { if (!v.webContents.isDestroyed()) v.webContents.close(); } catch {} };
 
 // Electron 36+ moved extension loading to session.extensions.
 const extensionsOf = ses => ses.extensions || ses;
@@ -493,7 +501,7 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
   });
   win.on('maximize',   () => win.webContents.send('win-state', { maximized: true  }));
   win.on('unmaximize', () => win.webContents.send('win-state', { maximized: false }));
-  win.on('closed',     () => { windowContexts.delete(wcId); });
+  win.on('closed',     () => { ctx.views.forEach(closeView); ctx.views.clear(); windowContexts.delete(wcId); });
 
   // UA, tracker blocking, HTTPS-only, GPC rules for this session (one listener per event)
   installSessionHooks(privSes);
@@ -632,7 +640,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   const ses = ctx.isPrivate ? ctx.session
             : tabIsPrivate ? getPrivateTabSession(ctx)
             : session.defaultSession;
-  const view = new BrowserView({
+  const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'preload-page.js'),
       contextIsolation: true,
@@ -652,7 +660,6 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // YouTube checks session-level UA too
   ses.setUserAgent(CHROME_UA);
   // All bounds are managed by repositionView, including split panes and overlays.
-  view.setAutoResize({ width: false, height: false });
   // Chrome-style "paint holding": the new page stays parked (the user keeps seeing
   // what was there — e.g. the New Tab page) until it has content, instead of an
   // empty placeholder while it loads.
@@ -674,7 +681,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     const held = ctx._heldView;
     if (held && ctx.activeViewId === tabId) {
       ctx._heldView = null;
-      try { if (!ctx.mainWindow.isDestroyed() && ctx.views.get(ctx.activeViewId) !== held) ctx.mainWindow.removeBrowserView(held); } catch {}
+      try { if (!ctx.mainWindow.isDestroyed() && ctx.views.get(ctx.activeViewId) !== held) detachView(ctx.mainWindow, held); } catch {}
     }
     if (ctx.activeViewId === tabId || ctx.splitSecondaryId === tabId) repositionView(ctx);
     if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('tab-revealed', { tabId });
@@ -1033,13 +1040,13 @@ function showView(ctx, id) {
   const prev = prevId && prevId !== id ? ctx.views.get(prevId) : null;
   const holdPrev = !!(target && target._awaitingPaint && prev && !prev._awaitingPaint && !prev.webContents.isDestroyed()
                       && !ctx._overlayOpen && !ctx._popupOpen && !ctx.splitActive);
-  ctx.views.forEach(v => { if (!(holdPrev && v === prev)) ctx.mainWindow.removeBrowserView(v); });
+  ctx.views.forEach(v => { if (!(holdPrev && v === prev)) detachView(ctx.mainWindow, v); });
   ctx._heldView = holdPrev ? prev : null;
   ctx.activeViewId = id && ctx.views.has(id) ? id : null;
   // While a dialog or toolbar popup is open the pages stay detached (re-attached on close)
   if ((ctx._overlayOpen || ctx._popupOpen) && !ctx._webauthnHold) return;
   if (id && ctx.views.has(id)) {
-    ctx.mainWindow.addBrowserView(ctx.views.get(id));
+    attachView(ctx.mainWindow, ctx.views.get(id));
     ctx.activeViewId = id;
     const v = ctx.views.get(id);
     placeView(ctx, v, ctx.splitActive ? 'left' : 'full');
@@ -1052,7 +1059,7 @@ function showView(ctx, id) {
   // Re-add secondary split view on top if active
   if (ctx.splitActive && ctx.splitSecondaryId && ctx.views.has(ctx.splitSecondaryId)) {
     const sv = ctx.views.get(ctx.splitSecondaryId);
-    ctx.mainWindow.addBrowserView(sv);
+    attachView(ctx.mainWindow, sv);
     placeView(ctx, sv, 'right');
   }
 }
@@ -1062,8 +1069,8 @@ function destroyView(ctx, id) {
   ctx.views.delete(id);
   if (ctx.activeViewId === id) ctx.activeViewId = null;
   if (ctx._heldView === v) ctx._heldView = null;
-  try { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.removeBrowserView(v); } catch {}
-  try { if (!v.webContents.isDestroyed()) v.webContents.destroy(); } catch {}
+  try { if (!ctx.mainWindow.isDestroyed()) detachView(ctx.mainWindow, v); } catch {}
+  closeView(v);
 }
 
 // ── Screenshot ────────────────────────────────────────────────────────────────
@@ -2065,7 +2072,7 @@ ipcMain.on('split-divider-drag', (e, { ratio }) => {
 // detached. The renderer keeps the popup/dialog hidden until 'popup-detached',
 // so it never animates underneath the page.
 function captureFrames(ctx) {
-  const views = ctx.mainWindow.getBrowserViews().filter(v => !v._awaitingPaint && !v.webContents.isDestroyed());
+  const views = attachedViews(ctx.mainWindow).filter(v => !v._awaitingPaint && !v.webContents.isDestroyed());
   // capturePage() can hang when the window isn't painting (occluded / just restored)
   const capture = view => Promise.race([view.webContents.capturePage(), new Promise(r => setTimeout(() => r(null), 400))])
     .then(img => (img && !img.isEmpty()) ? { bounds: view.getBounds(), image: img.toDataURL() } : null)
@@ -2075,7 +2082,7 @@ function captureFrames(ctx) {
 function detachForCover(ctx, revision) {
   if (ctx.mainWindow.isDestroyed()) return;
   if (ctx._webauthnHold) return; // a passkey dialog needs the page attached
-  ctx.views.forEach(view => ctx.mainWindow.removeBrowserView(view));
+  ctx.views.forEach(view => detachView(ctx.mainWindow, view));
   ctx.mainWindow.webContents.send('popup-detached', { revision });
 }
 async function updateCover(ctx, { instant = false } = {}) {
@@ -2211,8 +2218,7 @@ ipcMain.handle('webauthn-state', (e, on) => {
     if (ctx.activeViewId !== tabId && ctx.splitSecondaryId !== tabId) return false;
     ctx._webauthnHold = (ctx._webauthnHold || 0) + 1;
     if (ctx._popupOpen) win.webContents.send('close-browser-popups');
-    if (!win.getBrowserViews().includes(v)) win.addBrowserView(v);
-    try { win.setTopBrowserView(v); } catch {}
+    attachView(win, v);
     v.setBounds(getContentBounds(ctx, ctx.splitActive ? (tabId === ctx.splitSecondaryId ? 'right' : 'left') : 'full'));
     if (win.isMinimized()) win.restore();
     win.focus(); v.webContents.focus();
