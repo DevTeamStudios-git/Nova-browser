@@ -33,8 +33,8 @@ app.whenReady().then(async () => {
   const ctx = [...api.windowContexts.values()][0];
   const win = ctx.mainWindow;
   const rendererErrors = [];
-  win.webContents.on('console-message', (_event, level, message, line, source) => {
-    if (level >= 3 && message.includes('Uncaught')) rendererErrors.push(`${message} at ${source}:${line}`);
+  win.webContents.on('console-message', ({ level, message, lineNumber: line, sourceId: source }) => {
+    if (level === 'error' && message.includes('Uncaught')) rendererErrors.push(`${message} at ${source}:${line}`);
   });
   await until(() => !win.webContents.isLoading());
   await until(() => win.webContents.executeJavaScript('typeof addTab === "function"'));
@@ -49,6 +49,10 @@ app.whenReady().then(async () => {
   const renderers = app.getAppMetrics().filter(m => m.type === 'Tab');
   assert.ok(renderers.length > 0);
   if (process.platform !== 'linux') for (const m of renderers) assert.equal(m.sandboxed, true, `renderer ${m.pid} must be sandboxed`);
+  const novaPage = await net.fetch('nova://newtab');
+  assert.equal(novaPage.status, 200, 'nova:// serves the UI');
+  assert.match(await novaPage.text(), /<html/i);
+  assert.equal((await net.fetch('nova://newtab/..%2F..%2Fpackage.json')).status, 403, 'nova:// never serves files outside the UI folder');
   assert.equal(await win.webContents.executeJavaScript(
     'novaBridge.executeScript({ tabId: activeId, code: "1" }).then(() => "ran", () => "refused")'), 'refused',
     'arbitrary scripts in tabs are developer-mode only');
@@ -113,11 +117,11 @@ app.whenReady().then(async () => {
   const pageText = await win.webContents.executeJavaScript(`novaBridge.getPageText({ tabId: activeId, mode: 'article' })`);
   assert.match(pageText, /Fixed/, 'Read Aloud and Summarize get page text without running page-supplied code');
   assert.equal(await win.webContents.executeJavaScript(`novaBridge.getPageText({ tabId: activeId, mode: 'constructor' })`), '');
-  assert.equal(metrics.width, view.getBounds().width);
+  assert.ok(Math.abs(metrics.width - view.getBounds().width) <= 1, 'viewport width matches native bounds within DIP rounding');
   assert.ok(Math.abs(metrics.height - view.getBounds().height) <= 1, 'viewport height matches native bounds within DIP rounding');
-  assert.equal(metrics.grid, metrics.width / 2);
-  assert.equal(metrics.flex, metrics.width / 2);
-  assert.ok(Math.abs(metrics.fixed - metrics.width) < 0.01);
+  assert.ok(Math.abs(metrics.grid - metrics.width / 2) < 1, 'grid columns split the viewport (fractional DIP widths allowed)');
+  assert.ok(Math.abs(metrics.flex - metrics.width / 2) < 1, 'flex children split the viewport');
+  assert.ok(Math.abs(metrics.fixed - metrics.width) < 1);
   assert.equal(metrics.isolated, true, 'COOP and COEP must be preserved');
   assert.equal(metrics.nativeConfirm, true);
   assert.match(metrics.ua, new RegExp(`Chrome/${process.versions.chrome.replaceAll('.', '\\.')}`));

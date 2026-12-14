@@ -99,8 +99,8 @@
     "publish": null
   },
   "devDependencies": {
-    "electron": "^29.0.0",
-    "electron-builder": "^24.13.3"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   },
   "author": {
     "name": "Developpement Team Studios",
@@ -111,5 +111,8 @@
     "@supabase/supabase-js": "^2.120.0",
     "hash-wasm": "4.13.0",
     "pdfjs-dist": "4.10.38"
+  },
+  "allowScripts": {
+    "electron": true
   }
 }

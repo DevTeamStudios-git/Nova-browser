@@ -93,6 +93,9 @@ app.commandLine.appendSwitch('enable-features',
 // enable-gpu-rasterization and ignore-gpu-blocklist removed (caused GPU state invalid error)
 // enable-zero-copy removed — caused 'GPU state invalid after WaitForGetOffsetInRange' crash
 
+// Electron 36+ moved extension loading to session.extensions.
+const extensionsOf = ses => ses.extensions || ses;
+
 // ── Storage ───────────────────────────────────────────────────────────────────
 const DATA_DIR  = app.getPath('userData');
 const HIST_FILE = path.join(DATA_DIR, 'history.json');
@@ -457,13 +460,13 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
       initialUrl,
     });
   });
-  win.webContents.on('console-message', (_e, _l, m) => console.log(`[UI:${ctxId}]`, m));
+  win.webContents.on('console-message', e => console.log(`[UI:${ctxId}]`, e.message));
   // Mouse back/forward buttons (Windows app-commands), as in Chrome
   win.on('app-command', (_e, cmd) => {
     const v = ctx.activeViewId && ctx.views.get(ctx.activeViewId);
     if (!v || v.webContents.isDestroyed()) return;
     if (cmd === 'browser-backward') goBackFromView(ctx, ctx.activeViewId, v);
-    else if (cmd === 'browser-forward' && v.webContents.canGoForward()) v.webContents.goForward();
+    else if (cmd === 'browser-forward' && v.webContents.navigationHistory.canGoForward()) v.webContents.navigationHistory.goForward();
     else if (cmd === 'browser-refresh') v.webContents.reload();
   });
   win.on('resize', () => {
@@ -612,8 +615,8 @@ function sendNavState(ctx, tabId, view) {
   if (ctx.mainWindow.isDestroyed()) return;
   ctx.mainWindow.webContents.send('nav-state', {
     tabId,
-    canGoBack:    view.webContents.canGoBack(),
-    canGoForward: view.webContents.canGoForward(),
+    canGoBack:    view.webContents.navigationHistory.canGoBack(),
+    canGoForward: view.webContents.navigationHistory.canGoForward(),
     isLoading:    view.webContents.isLoading(),
     url:          view._errorUrl || docFileForViewerURL(view.webContents.getURL())?.url || view.webContents.getURL(),
     zoom:         Math.round(view.webContents.getZoomFactor() * 100),
@@ -846,8 +849,8 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
                       && (!p.mediaType || p.mediaType === 'none' || p.mediaType === 'canvas');
     if (plainPage) {
       {
-        items.push({ label: 'Back',    enabled: wc.canGoBack(),    click: () => wc.goBack() });
-        items.push({ label: 'Forward', enabled: wc.canGoForward(), click: () => wc.goForward() });
+        items.push({ label: 'Back',    enabled: wc.navigationHistory.canGoBack(),    click: () => wc.navigationHistory.goBack() });
+        items.push({ label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() });
         items.push({ label: 'Reload',  click: () => wc.reload() });
         sep();
         items.push({ label: 'Save as…',   click: () => send('keyboard-shortcut', { action: 'save-page', tabId }) });
@@ -890,7 +893,7 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
     if (ctrl && !input.alt && key === '-')                  { e.preventDefault(); zoomTo(wc.getZoomFactor() - 0.1); return; }
     if (ctrl && !input.alt && key === '0')                  { e.preventDefault(); zoomTo(1); return; }
     if (input.alt && !ctrl && key === 'ArrowLeft')  { e.preventDefault(); goBackFromView(ctx, tabId, view); return; }
-    if (input.alt && !ctrl && key === 'ArrowRight') { e.preventDefault(); if (wc.canGoForward()) wc.goForward(); return; }
+    if (input.alt && !ctrl && key === 'ArrowRight') { e.preventDefault(); if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); return; }
     // Esc stops a page that is still loading, and still reaches the page
     if (key === 'Escape') { if (wc.isLoading()) wc.stop(); send('keyboard-shortcut', { action: 'escape', tabId }); }
   });
@@ -1096,7 +1099,7 @@ async function loadSavedExtensions() {
   loadedExts = [];
   for (const ext of savedExts) {
     try {
-      const loaded = await session.defaultSession.loadExtension(ext.path, { allowFileAccess: true });
+      const loaded = await extensionsOf(session.defaultSession).loadExtension(ext.path, { allowFileAccess: true });
       loadedExts.push({ id: loaded.id, name: loaded.name, version: loaded.version || '?', path: ext.path, enabled: true });
     } catch (err) { console.warn('[Nova] Failed to load ext:', ext.path, err.message); }
   }
@@ -1234,7 +1237,7 @@ ipcMain.on('navigate', (e, { tabId, url, isPrivate, zoom, holdPaint }) => {
 // With no earlier page, the tab returns to the New Tab page.
 function goBackFromView(ctx, tabId, v) {
   const wc = v.webContents;
-  if (!v._errorUrl) { if (wc.canGoBack()) wc.goBack(); return; }
+  if (!v._errorUrl) { if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); return; }
   const nh = wc.navigationHistory;
   const failed = v._errorUrl.replace(/\/$/, '');
   let i = nh.getActiveIndex() - 1;
@@ -1242,7 +1245,7 @@ function goBackFromView(ctx, tabId, v) {
     const u = (nh.getEntryAtIndex(i)?.url || '');
     if (u.startsWith('data:') || u.startsWith('chrome-error:') || u.replace(/\/$/, '') === failed) i--; else break;
   }
-  if (i >= 0) { v._errorUrl = null; wc.goToIndex(i); }
+  if (i >= 0) { v._errorUrl = null; wc.navigationHistory.goToIndex(i); }
   else if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send('keyboard-shortcut', { action: 'go-newtab', tabId });
 }
 ipcMain.on('go-back',      (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v) goBackFromView(ctx, tabId, v); });
@@ -1252,7 +1255,7 @@ ipcMain.on('error-page-back', e => {
     if (v.webContents === e.sender && v._errorUrl) goBackFromView(ctx, tabId, v);
   }));
 });
-ipcMain.on('go-forward',   (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v?.webContents.canGoForward()) v.webContents.goForward(); });
+ipcMain.on('go-forward',   (e,{tabId}) => { const ctx=getCtx(e.sender); const v=ctx?.views.get(tabId); if(v?.webContents.navigationHistory.canGoForward()) v.webContents.navigationHistory.goForward(); });
 // Reloading the error page should retry the URL that failed, not the data: page
 const reloadView = (v, hard) => {
   if (v._errorUrl) { const u = v._errorUrl; v._errorUrl = null; v.webContents.loadURL(u).catch(()=>{}); }
@@ -2561,7 +2564,7 @@ ipcMain.handle('load-extension', async (e, { extPath } = {}) => {
     extPath = res.filePaths[0];
   }
   try {
-    const loaded = await session.defaultSession.loadExtension(extPath, { allowFileAccess: true });
+    const loaded = await extensionsOf(session.defaultSession).loadExtension(extPath, { allowFileAccess: true });
     const extInfo = { id: loaded.id, name: loaded.name, version: loaded.version||'?', path: extPath, enabled: true };
     if (!savedExts.find(x=>x.path===extPath)) { savedExts.push({path:extPath}); writeJ(EXT_FILE,savedExts); }
     if (!loadedExts.find(x=>x.id===loaded.id)) loadedExts.push(extInfo);
@@ -2570,7 +2573,7 @@ ipcMain.handle('load-extension', async (e, { extPath } = {}) => {
   } catch (err) { return { success: false, error: err.message }; }
 });
 ipcMain.on('remove-extension', async (e, { extId, extPath }) => {
-  try { await session.defaultSession.removeExtension(extId); } catch {}
+  try { await extensionsOf(session.defaultSession).removeExtension(extId); } catch {}
   loadedExts = loadedExts.filter(x=>x.id!==extId);
   savedExts  = savedExts.filter(x=>x.path!==extPath);
   writeJ(EXT_FILE, savedExts);
@@ -2767,12 +2770,12 @@ app.whenReady().then(async () => {
   // Register nova:// as a privileged protocol (enables WebAuthn as a secure context)
   try {
     const { protocol } = require('electron');
-    protocol.registerFileProtocol('nova', (request, callback) => {
+    protocol.handle('nova', request => {
       const url = decodeURIComponent(request.url.replace('nova://', '').split(/[?#]/)[0]).replace(/\/+$/, '');
       const filePath = path.resolve(UI_DIR, url === 'newtab' || url === '' ? 'index.html' : url);
       // Never serve files outside the UI folder (nova://../../secret)
-      if (filePath !== UI_DIR && !filePath.startsWith(UI_DIR + path.sep)) return callback({ error: -10 }); // ACCESS_DENIED
-      callback({ path: filePath });
+      if (filePath !== UI_DIR && !filePath.startsWith(UI_DIR + path.sep)) return new Response(null, { status: 403 });
+      return net.fetch(pathToFileURL(filePath).toString());
     });
   } catch(e) { /* already registered */ }
 
@@ -2786,7 +2789,7 @@ app.whenReady().then(async () => {
   const ADBLOCKER_PATH = path.join(__dirname, 'nova-adblocker');
   if (fs.existsSync(path.join(ADBLOCKER_PATH, 'manifest.json'))) {
     try {
-      const loaded = await session.defaultSession.loadExtension(ADBLOCKER_PATH, { allowFileAccess: true });
+      const loaded = await extensionsOf(session.defaultSession).loadExtension(ADBLOCKER_PATH, { allowFileAccess: true });
       if (!loadedExts.find(x => x.id === loaded.id))
         loadedExts.push({ id: loaded.id, name: loaded.name, version: loaded.version || '?', path: ADBLOCKER_PATH, enabled: true });
       console.log('[Nova Shield] Auto-loaded:', loaded.name);
