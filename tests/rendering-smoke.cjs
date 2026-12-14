@@ -43,6 +43,12 @@ app.whenReady().then(async () => {
   assert.match(origin.origin, /^http:\/\/localhost:\d+$/);
   assert.equal(origin.secure, true, 'sign-in must run on a secure loopback origin');
   assert.equal(await win.webContents.executeJavaScript('!!window.novaBridge'), true);
+  // Phase 0 hardening: the Chromium sandbox and site isolation stay on.
+  assert.equal(app.commandLine.hasSwitch('no-sandbox'), false, 'the Chromium sandbox must not be disabled');
+  assert.doesNotMatch(app.commandLine.getSwitchValue('disable-features'), /IsolateOrigins/, 'site isolation must not be disabled');
+  const renderers = app.getAppMetrics().filter(m => m.type === 'Tab');
+  assert.ok(renderers.length > 0);
+  if (process.platform !== 'linux') for (const m of renderers) assert.equal(m.sandboxed, true, `renderer ${m.pid} must be sandboxed`);
   assert.ok(await win.webContents.executeJavaScript('tabs.length > 0'), 'startup initialization creates a tab');
   if (process.env.NOVA_LIVE_AUTH_CHECK === '1') {
     // Optional manual check: open the real providers' sign-in pages, then cancel.

@@ -57,9 +57,13 @@ app.on('second-instance', (e, argv) => {
 // Fix Google sign-in: spoof Chrome command-line flags
 // NOTE: CrossOriginOpenerPolicy must NOT be disabled — YouTube needs it
 // We strip COOP headers at the network layer instead (see webRequest below)
-app.commandLine.appendSwitch('disable-features', 'IsolateOrigins');
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
-app.commandLine.appendSwitch('no-sandbox');
+// The Chromium sandbox and site isolation stay ON. `--no-sandbox` and
+// `disable-features=IsolateOrigins` used to be set here; both remove the
+// protection between web pages and the computer, which matters most once an
+// AI drives Nova to arbitrary sites. If one site breaks, fix that site narrowly
+// (headers, partition) instead of turning them off for every tab.
+app.enableSandbox();
 
 // ── Fix cache/GPU errors (Images 1 & 2 in bug report) ────────────────────────
 // Prevents: "Unable to move the cache: Access is denied"
