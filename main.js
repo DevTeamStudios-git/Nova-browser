@@ -2569,7 +2569,8 @@ ipcMain.handle('agent-act', async (e, { tabId, action } = {}) => {
         if (wc.isDestroyed()) return { ok: false, error: 'The tab was closed' };
       }
       wc.sendInputEvent({ type: 'keyDown', keyCode });
-      if (key === 'Space') wc.sendInputEvent({ type: 'char', keyCode: ' ' });
+      // Chromium acts on the character event: Enter submits forms through '\r'.
+      if (key === 'Space' || key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: key === 'Enter' ? '\r' : ' ' });
       wc.sendInputEvent({ type: 'keyUp', keyCode });
       return { ok: true };
     }
