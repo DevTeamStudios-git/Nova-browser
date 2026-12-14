@@ -188,7 +188,11 @@ function novaMcpLib() {
     }
     if (!el || el === document.body) return { none: true };
     const form = el.form;
-    const searchy = /search/i.test([el.type, el.name, el.getAttribute('role'), form?.getAttribute('role'), form?.action].join(' '));
+    // Searching is not a consequential submit: search fields, search forms, and
+    // forms sent with GET (they only open a results address).
+    const searchy = /search/i.test([el.type, el.getAttribute('role'), form?.getAttribute('role'), form?.action, el.getAttribute('aria-label'), el.placeholder].join(' '))
+      || /^(q|query|search|s|k|keywords?|term|text)$/i.test(el.name || '')
+      || (!!form && (form.getAttribute('method') || 'get').toLowerCase() === 'get');
     return { tag: el.tagName.toLowerCase(), label: labelOf(el), sensitive: isSensitive(el), inForm: !!form && !searchy,
              editable: el.matches('input,textarea,[contenteditable=""],[contenteditable=true]') || el.isContentEditable };
   }

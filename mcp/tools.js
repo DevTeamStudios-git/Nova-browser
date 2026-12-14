@@ -76,7 +76,7 @@ function defineTools(deps) {
     await b.pointer(v, el.x, el.y, { click: clickCount, button });
     return { t, v, el };
   }
-  const settle = async (t, signal) => { try { await b.waitForLoad(t, { timeout: 8000, signal }); } catch (e) { if (e.code === 'stopped') throw e; } };
+  const settle = async (t, signal, navStart = 0) => { try { await b.waitForLoad(t, { timeout: 15000, signal, navStart }); } catch (e) { if (e.code === 'stopped') throw e; } };
 
   const T = [];
   const tool = (name, group, type, title, description, input, run, annotations = {}) =>
@@ -259,7 +259,7 @@ function defineTools(deps) {
 
   // ── Mouse and keyboard ───────────────────────────────────────────────────
   const target = { tab_id: tabId, ref, selector };
-  const after = async (t, v, signal) => { await settle(t, signal); return text({ url: v.webContents.getURL(), title: v.webContents.getTitle() }); };
+  const after = async (t, v, signal) => { await settle(t, signal, 700); return text({ url: v.webContents.getURL(), title: v.webContents.getTitle() }); };
   tool('click', 'input', 'interact', 'Click', 'Clicks an element. Asks the user first if it may buy, send, post or delete.', target,
     async (args, { signal }) => { const { t, v } = await clickRef(args); return after(t, v, signal); });
   tool('double_click', 'input', 'interact', 'Double-click', 'Double-clicks an element.', target,

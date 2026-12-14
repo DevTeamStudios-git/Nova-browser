@@ -55,6 +55,24 @@ decides nothing. Private windows never save a decision. Change
 or reset decisions in the site's Site settings. USB, HID, serial and Bluetooth
 devices are refused for now.
 
+**AI apps (MCP)** — Claude Code, Claude Desktop and other MCP apps on this
+computer can drive Nova. It is off by default: Settings → AI Assistant → AI apps →
+"Let AI apps control Nova", then "Connect an app". Nova shows the key once and the
+command to run, for Claude Code:
+
+```powershell
+claude mcp add --transport http nova http://127.0.0.1:47532/mcp --header "Authorization: Bearer <key>"
+```
+
+Nova listens on 127.0.0.1 only and refuses requests from web pages. Each app has its
+own key; removing the app revokes it. For each action type (reading, clicking and
+typing, buying/sending/posting/deleting…) you choose Allow, Ask or Block; Ask shows
+a bubble under the lock, and risky steps are asked every time. AI apps never see
+private windows, never type into password, payment or one-time-code fields and never
+receive their values. A bar shows when an app is controlling Nova; Stop or Esc
+pauses it until you click Resume. Calls are logged on this computer with typed text
+hidden (Settings → AI apps → Activity log).
+
 **AI browser control** is off by default. Settings → AI Assistant → "Let Nova AI
 control tabs" adds an Agent button to the AI panel. The model proposes a plan,
 you approve it, and it then acts in the current tab with real clicks and typing

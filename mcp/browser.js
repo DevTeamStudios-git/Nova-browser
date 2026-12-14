@@ -129,8 +129,9 @@ function createBrowser(nova) {
     nova.keysInFlight(true);
     try {
       wc.sendInputEvent({ type: 'keyDown', keyCode: key === 'Space' ? ' ' : key, modifiers });
-      if ((key === 'Space' || [...key].length === 1) && !modifiers.some(m => m === 'control' || m === 'meta' || m === 'alt'))
-        wc.sendInputEvent({ type: 'char', keyCode: key === 'Space' ? ' ' : key, modifiers });
+      // Chromium acts on the character event: Enter submits forms through '\r'.
+      if ((key === 'Space' || key === 'Enter' || [...key].length === 1) && !modifiers.some(m => m === 'control' || m === 'meta' || m === 'alt'))
+        wc.sendInputEvent({ type: 'char', keyCode: key === 'Space' ? ' ' : key === 'Enter' ? '\r' : key, modifiers });
       wc.sendInputEvent({ type: 'keyUp', keyCode: key === 'Space' ? ' ' : key, modifiers });
     } finally { nova.keysInFlight(false); }
   }
@@ -158,8 +159,21 @@ function createBrowser(nova) {
     }
   }
   const loaded = v => !v.webContents.isLoading() && !v.webContents.isWaitingForResponse();
-  async function waitForLoad(t, opts) {
-    await sleep(150, opts?.signal);
+  // After a click or Enter, a navigation may start a moment later: give it up to
+  // `navStart` ms to begin, then wait for the load to finish.
+  async function waitForLoad(t, opts = {}) {
+    const v0 = t.ctx.views.get(t.tabId);
+    if (opts.navStart && v0 && !v0.webContents.isDestroyed() && !v0.webContents.isLoading()) {
+      await new Promise(resolve => {
+        const wc = v0.webContents;
+        const done = () => { clearTimeout(timer); wc.removeListener('did-start-navigation', onNav); resolve(); };
+        const onNav = e => { if (e.isMainFrame && !e.isSameDocument) done(); };
+        const timer = setTimeout(done, opts.navStart);
+        wc.on('did-start-navigation', onNav);
+        opts.signal?.addEventListener('abort', done, { once: true });
+      });
+    }
+    await sleep(100, opts.signal);
     await until(async () => { const v = t.ctx.views.get(t.tabId); return !!v && !v.webContents.isDestroyed() && loaded(v); }, { ...opts, what: 'the page to load' });
   }
   async function waitForNetworkIdle(t, { idle = 500, ...opts } = {}) {
