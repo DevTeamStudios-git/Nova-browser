@@ -11,7 +11,7 @@
 const os = require('os');
 
 // The production relay. NOVA_RELAY_URL overrides it for development and tests.
-const DEFAULT_RELAY_URL = 'https://nova-relay-production.up.railway.app';
+const DEFAULT_RELAY_URL = 'https://relay-production-b6b3070c.up.railway.app';
 
 function relayUrl() {
   const raw = process.env.NOVA_RELAY_URL || DEFAULT_RELAY_URL;

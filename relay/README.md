@@ -35,7 +35,7 @@ Not yet: rotation detection for refresh tokens (a revoked refresh token is only 
 
 | Variable | |
 | --- | --- |
-| `PUBLIC_URL` | The relay's https origin, such as `https://nova-relay-production.up.railway.app` |
+| `PUBLIC_URL` | The relay's https origin, such as `https://relay-production-b6b3070c.up.railway.app` |
 | `RELAY_SECRET` | 32+ random characters. Changing it signs everyone out |
 | `SUPABASE_URL` | `https://rcwomdhphtlfjayxgpas.supabase.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | The publishable key (the one in `nova-cloud.js`) |

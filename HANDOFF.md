@@ -6,7 +6,7 @@ Dec 14, 2026 (updated after Phase 2). Read this first, then `Nova MCP connector 
 
 - **Phase 0 (hardening): done.** Branch `mcp/phase-0-hardening`, 8 commits on top of `main` (`8d16b9d`, Nova 1.3.1).
 - **Phase 1 (local core): done and tested with Claude Code by the user.** Branch `mcp/phase-1-local-core`, branched from phase 0, 7 commits.
-- **Phase 2 (relay, forms, dialogs, downloads): built and tested locally.** Branch `mcp/phase-2-relay`, branched from phase 1. **Not deployed**: the relay is not on Railway yet, so the "Claude web drives your local Nova" check is still to do (see *Phase 2: what is left*).
+- **Phase 2 (relay, forms, dialogs, downloads): built and tested locally.** Branch `mcp/phase-2-relay`, branched from phase 1. **Deployed** to Railway; the "Claude web drives your local Nova" check is still to do (see *Phase 2: what is left*).
 - **Nothing is pushed or merged.** The user commits through Claude, never pushes; they push and open PRs themselves.
 
 Repo root is the *nested* folder `C:\Users\gabet\Downloads\Nova-browser-main\Nova-browser-main` (remote `DevTeamStudios-git/Nova-browser`).
@@ -67,7 +67,7 @@ Changed behaviour in Nova itself:
 Rules added: `upload_file` only takes files inside the Downloads folder; `autofill_login` fills from the unlocked vault for the page's own https origin and never returns the password; with Ask, the user answers page dialogs, risky confirms and site permission requests in the bubble (the AI app is told to wait), and an earlier upload approval never grants a site permission.
 
 ## Phase 2: what is left
-1. **Deploy the relay to Railway** (needs the user's go-ahead): service root `relay`, variables in `relay/README.md` (`RELAY_SECRET` random, `PUBLIC_URL` = the Railway domain). Then set `DEFAULT_RELAY_URL` in `mcp/relay-client.js` to that domain (currently a guess: `https://nova-relay-production.up.railway.app`) and regenerate nothing else.
+1. **Done:** the relay runs on Railway (account devteamstudios, project nova-relay, service relay) at https://relay-production-b6b3070c.up.railway.app, set as DEFAULT_RELAY_URL. Redeploy with the Railway CLI from relay/: `railway up . --path-as-root --service relay`.
 2. Google sign-in on the relay: add `<PUBLIC_URL>/auth/callback` to Supabase Redirect URLs, then `GOOGLE_SIGN_IN=1`.
 3. The "done" check: in Claude web, add the custom connector `<PUBLIC_URL>/mcp`, sign in, Allow in Nova, run a search-and-read task.
 4. Before Phase 3: security review of the relay, privacy policy page, quotas.
