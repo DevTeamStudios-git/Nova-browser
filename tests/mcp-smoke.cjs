@@ -132,6 +132,30 @@ app.whenReady().then(async () => {
   await until(() => view().webContents.getTitle() === 'frame', 'the same-origin frame click');
   console.log('PASS: typing, refused password field, clicks in the page, shadow DOM and a same-origin frame');
 
+  // Screenshots mark the AI pointer with a red + and leave out Nova's control bar.
+  const { nativeImage } = require('electron');
+  const decode = r => { const c = r.content.find(x => x.type === 'image'); const img = nativeImage.createFromBuffer(Buffer.from(c.data, 'base64')); return { size: img.getSize(), bmp: img.toBitmap() }; };
+  const isRed = (d, x, y) => { const i = (Math.round(y) * d.size.width + Math.round(x)) * 4; return d.bmp[i + 2] > 170 && d.bmp[i + 1] < 90 && d.bmp[i] < 90; };
+  r = await call('screenshot_page');
+  const pt = /x=(\d+), y=(\d+)/.exec(r.text);
+  assert.ok(pt, 'the reply gives the pointer position: ' + r.text);
+  let d = decode(r);
+  let sc = d.size.width / view().getBounds().width;
+  assert.ok(isRed(d, +pt[1] * sc, +pt[2] * sc) && isRed(d, (+pt[1] + 5) * sc, +pt[2] * sc), 'a red + is drawn at the pointer');
+  assert.ok(!isRed(d, 5, 5));
+  await until(() => ui("document.getElementById('agent-bar').classList.contains('show')"), 'the control bar');
+  const barH = await ui("document.getElementById('agent-bar').getBoundingClientRect().height");
+  assert.ok(barH > 10);
+  r = await call('screenshot');
+  assert.ok(!r.isError, r.text);
+  d = decode(r);
+  const [cw, ch] = win.getContentSize();
+  sc = d.size.width / cw;
+  assert.ok(Math.abs(d.size.height - (ch - barH) * sc) <= 2, `the control bar is cut out (${d.size.height} vs ${(ch - barH) * sc})`);
+  const vb = view().getBounds();
+  assert.ok(isRed(d, (vb.x + +pt[1]) * sc, (vb.y - barH + +pt[2]) * sc), 'the + sits on the pointer in the window shot too');
+  console.log('PASS: screenshots mark the AI pointer with a red + and leave out the control bar');
+
   // Risky steps: Ask shows the bubble; Block refuses; Allow proceeds.
   const bubble = async () => {
     await until(() => ctx.promptView && win.contentView.children.at(-1) === ctx.promptView && ctx.prompt, 'the bubble');

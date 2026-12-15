@@ -239,13 +239,13 @@ function defineTools(deps) {
     async ({ tab_id }) => { const t = await b.tab(tab_id); return text(b.frames(b.view(t))); });
   tool('find_in_page', 'reading', 'read', 'Find in page', 'Counts matches of some text and highlights them, like Ctrl+F.', { text: z.string().min(1), tab_id: tabId },
     async ({ text: needle, tab_id }, { signal }) => { const t = await b.tab(tab_id); return text(await b.findInPage(b.view(t), needle, signal)); });
-  tool('screenshot', 'reading', 'read', 'Screenshot of Nova', 'Captures the Nova window as it is on screen (tabs, address bar, panels, page) and returns it with an id for get_screenshot.',
+  tool('screenshot', 'reading', 'read', 'Screenshot of Nova', 'Captures the Nova window as it is on screen (tabs, address bar, panels, page) and returns it with an id for get_screenshot. A red + marks your pointer.',
     { tab_id: tabId },
-    async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.captureWindow(t.ctx); const id = shots.put(img); return image(img, `Screenshot ${id}`); });
+    async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.captureWindow(t.ctx); const id = shots.put(img); return image(img, `Screenshot ${id}. ${img.note}`.trim()); });
   tool('get_screenshot', 'reading', 'read', 'Get screenshot', 'Returns an earlier screenshot from this session by id.', { id: z.string() },
     async ({ id }) => { const img = shots.get(id); if (!img) throw b.fail('No such screenshot (they are kept for 30 minutes)'); return image(img); });
-  tool('screenshot_page', 'reading', 'read', 'Screenshot of the page', 'Captures the visible part of the web page only.', { tab_id: tabId },
-    async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.capturePage(b.view(t)); return image(img, `Screenshot ${shots.put(img)}`); });
+  tool('screenshot_page', 'reading', 'read', 'Screenshot of the page', 'Captures the visible part of the web page only. A red + marks your pointer; its coordinates are those click_at and mouse_move use.', { tab_id: tabId },
+    async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.capturePage(b.view(t)); return image(img, `Screenshot ${shots.put(img)}. ${img.note}`); });
   tool('screenshot_element', 'reading', 'read', 'Screenshot of an element', 'Captures one element.', { tab_id: tabId, ref, selector },
     async args => {
       const t = await b.tab(args.tab_id); const v = b.view(t);

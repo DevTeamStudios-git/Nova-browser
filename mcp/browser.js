@@ -2,7 +2,7 @@
 // Built on what main.js already has (windows, tab views, the AI cursor) and
 // passed in as `nova`, so this file has no Electron window bookkeeping itself.
 // Private windows and private tabs are never listed, read or controlled.
-const { desktopCapturer } = require('electron');
+const { desktopCapturer, nativeImage } = require('electron');
 const { pageCall, PAGE_WORLD } = require('./page-lib');
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -15,6 +15,9 @@ const fail = msg => Object.assign(new Error(msg), { code: 'user_error' });
 
 function createBrowser(nova) {
   let currentTab = null; // tab id string the AI last selected
+  // Where the AI's pointer is in each page (CSS pixels from the page's top-left).
+  const pointers = new WeakMap();
+  const pointerOf = v => pointers.get(v.webContents) || null;
 
   const tabKey = (ctx, tabId) => `${ctx.id}.${tabId}`;
   const contexts = () => [...nova.windowContexts.values()].filter(c => !c.isPrivate && !c.mainWindow.isDestroyed());
@@ -82,6 +85,7 @@ function createBrowser(nova) {
     if (move) await sleep(380);
     const z = wc.getZoomFactor() || 1;
     const X = Math.round(x * z), Y = Math.round(y * z);
+    pointers.set(wc, { x, y });
     wc.sendInputEvent({ type: 'mouseMove', x: X, y: Y });
     for (let i = 1; i <= click; i++) {
       wc.sendInputEvent({ type: 'mouseDown', x: X, y: Y, button, clickCount: i });
@@ -103,6 +107,7 @@ function createBrowser(nova) {
       await sleep(25);
     }
     wc.sendInputEvent({ type: 'mouseUp', ...P(to), button: 'left', clickCount: 1 });
+    pointers.set(wc, { x: to.x, y: to.y });
   }
   const KEY_NAMES = { enter: 'Enter', return: 'Enter', tab: 'Tab', escape: 'Escape', esc: 'Escape', backspace: 'Backspace', delete: 'Delete',
     del: 'Delete', space: 'Space', ' ': 'Space', arrowup: 'Up', up: 'Up', arrowdown: 'Down', down: 'Down', arrowleft: 'Left', left: 'Left',
@@ -196,11 +201,48 @@ function createBrowser(nova) {
     const png = img.toPNG();
     return png.length <= jpeg.length * 1.5 ? { data: png.toString('base64'), mimeType: 'image/png' } : { data: jpeg.toString('base64'), mimeType: 'image/jpeg' };
   }
+  // Screenshots are edited as plain pixel buffers (BGRA, one representation).
+  function pixels(image) {
+    const img = nativeImage.createFromBuffer(image.toPNG()); // one 1x representation at full pixel size
+    const { width, height } = img.getSize();
+    return { width, height, data: Buffer.from(img.toBitmap()) };
+  }
+  const fromPixels = p => nativeImage.createFromBitmap(p.data, { width: p.width, height: p.height });
+  // A red + where the AI's pointer is, with a thin white edge so it shows on any page.
+  function drawCross(p, cx, cy, scale = 1) {
+    const arm = Math.round(9 * scale), half = Math.max(1, Math.round(1 * scale)), edge = Math.max(1, Math.round(scale));
+    const put = (x, y, r, g, b) => {
+      if (x < 0 || y < 0 || x >= p.width || y >= p.height) return;
+      const i = (y * p.width + x) * 4; p.data[i] = b; p.data[i + 1] = g; p.data[i + 2] = r; p.data[i + 3] = 255;
+    };
+    const X = Math.round(cx), Y = Math.round(cy);
+    for (const [w, r, g, b] of [[half + edge, 255, 255, 255], [half, 230, 0, 0]])
+      for (let d = -arm - (w > half ? edge : 0); d <= arm + (w > half ? edge : 0); d++)
+        for (let k = -w; k <= w; k++) { put(X + d, Y + k, r, g, b); put(X + k, Y + d, r, g, b); }
+  }
+  // Removes rows [top, top + height) — used to cut Nova's control bar out of window shots.
+  function cutRows(p, top, height) {
+    const t = Math.max(0, Math.min(p.height, Math.round(top))), h = Math.max(0, Math.min(p.height - t, Math.round(height)));
+    if (!h) return p;
+    const row = p.width * 4;
+    return { width: p.width, height: p.height - h, data: Buffer.concat([p.data.subarray(0, t * row), p.data.subarray((t + h) * row)]) };
+  }
+  const pointerNote = (v, where) => {
+    const pt = pointerOf(v);
+    return pt ? `Red + = your pointer, at x=${Math.round(pt.x)}, y=${Math.round(pt.y)} in page CSS pixels${where ? ' ' + where : ''}.` : 'Your pointer has not been placed in this tab yet.';
+  };
   async function capturePage(v, rect) {
     const img = rect ? await v.webContents.capturePage({ x: Math.max(0, Math.round(rect.x)), y: Math.max(0, Math.round(rect.y)),
       width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) }) : await v.webContents.capturePage();
     if (img.isEmpty()) throw fail('The page has not painted anything yet');
-    return encode(img);
+    if (rect) return encode(img);
+    const p = pixels(img);
+    const pt = pointerOf(v);
+    if (pt) {
+      const s = p.width / Math.max(1, v.getBounds().width) * (v.webContents.getZoomFactor() || 1); // CSS px → image px
+      drawCross(p, pt.x * s, pt.y * s, p.width / Math.max(1, v.getBounds().width));
+    }
+    return { ...encode(fromPixels(p)), note: pointerNote(v) };
   }
   // The whole Nova window as it is on screen: tabs, address bar, panels and page.
   async function captureWindow(ctx) {
@@ -213,7 +255,19 @@ function createBrowser(nova) {
     const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: Math.round(w * scale), height: Math.round(h * scale) } });
     const src = sources.find(s => s.id === id);
     if (!src || src.thumbnail.isEmpty()) throw fail('Could not capture the Nova window');
-    return encode(src.thumbnail);
+    let p = pixels(src.thumbnail);
+    const s = p.width / w; // window DIP → image px
+    // Where Nova's control bar ("… is controlling Nova") is, so the AI doesn't see it.
+    let bar = null;
+    try { bar = await win.webContents.executeJavaScript("(() => { const b = document.getElementById('agent-bar'); if (!b || !b.classList.contains('show')) return null; const r = b.getBoundingClientRect(); return r.height ? { top: r.top, height: r.height } : null; })()"); } catch {}
+    const v = ctx.activeViewId != null ? ctx.views.get(ctx.activeViewId) : null;
+    const pt = v && !v.webContents.isDestroyed() ? pointerOf(v) : null;
+    if (pt) {
+      const b = v.getBounds(), z = v.webContents.getZoomFactor() || 1;
+      drawCross(p, (b.x + pt.x * z) * s, (b.y + pt.y * z) * s, s);
+    }
+    if (bar) p = cutRows(p, bar.top * s, bar.height * s);
+    return { ...encode(fromPixels(p)), note: v ? pointerNote(v, '(the page starts below the address bar)') : '' };
   }
   async function captureFullPage(v) {
     const dbg = v.webContents.debugger;
@@ -256,7 +310,7 @@ function createBrowser(nova) {
     return { url: f.url, text: s.slice(0, max), truncated: s.length > max };
   }
 
-  return { listTabs, tab, setCurrent, view, front, page, pointer, drag, parseKey, sendKey, typeKeys, until, waitForLoad,
+  return { pointerOf, listTabs, tab, setCurrent, view, front, page, pointer, drag, parseKey, sendKey, typeKeys, until, waitForLoad,
            waitForNetworkIdle, capturePage, captureWindow, captureFullPage, findInPage, frames, frameText, tabKey, focusedCtx, sleep, fail };
 }
 
