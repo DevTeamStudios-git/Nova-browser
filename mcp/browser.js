@@ -15,6 +15,8 @@ const fail = msg => Object.assign(new Error(msg), { code: 'user_error' });
 
 function createBrowser(nova) {
   let currentTab = null; // tab id string the AI last selected
+  let lastWc = null;     // the page the AI last worked on ("Leave site?" while it navigates)
+  const navigations = new WeakMap(); // page → how to repeat the AI's last navigation
   // Where the AI's pointer is in each page (CSS pixels from the page's top-left).
   const pointers = new WeakMap();
   const pointerOf = v => pointers.get(v.webContents) || null;
@@ -61,8 +63,10 @@ function createBrowser(nova) {
   function view(t) {
     const v = t.ctx.views.get(t.tabId);
     if (!v || v.webContents.isDestroyed()) throw fail('This tab shows the New Tab page. Use navigate first.');
+    lastWc = v.webContents;
     return v;
   }
+  const dialogNote = d => `The page shows a dialog (${d.type}): "${String(d.message).slice(0, 300)}". Answer it with respond_dialog (or read it with get_pending_dialog).`;
   // Input only reaches a page that is on screen: bring its tab to the front.
   async function front(t) {
     if (t.ctx.mainWindow.isMinimized()) t.ctx.mainWindow.restore();
@@ -74,8 +78,14 @@ function createBrowser(nova) {
   }
 
   async function page(v, fn, args) {
-    try { return await v.webContents.executeJavaScriptInIsolatedWorld(PAGE_WORLD, [{ code: pageCall(fn, args) }]); }
+    // A page waiting on alert/confirm/prompt runs no script until it is answered.
+    const d = nova.pageDialogs?.pending(v.webContents);
+    if (d && d.type !== 'beforeunload') throw fail(dialogNote(d));
+    let r;
+    try { r = await v.webContents.executeJavaScriptInIsolatedWorld(PAGE_WORLD, [{ code: pageCall(fn, args) }]); }
     catch (err) { throw fail(String(err?.message || err).replace(/^(Uncaught )?Error: /, '')); }
+    if (r?.error) throw fail(r.error);
+    return r?.value;
   }
 
   // ── Input ────────────────────────────────────────────────────────────────
@@ -310,7 +320,27 @@ function createBrowser(nova) {
     return { url: f.url, text: s.slice(0, max), truncated: s.length > max };
   }
 
-  return { pointerOf, listTabs, tab, setCurrent, view, front, page, pointer, drag, parseKey, sendKey, typeKeys, until, waitForLoad,
+  // Sets files on a file field tagged by page-lib's markUpload, through the DevTools protocol.
+  async function setInputFiles(v, token, files) {
+    const dbg = v.webContents.debugger;
+    const attached = dbg.isAttached();
+    try {
+      if (!attached) dbg.attach('1.3');
+      const find = `(() => { const seek = root => { const el = root.querySelector('[data-nova-upload="${token}"]'); if (el) return el;
+        for (const n of root.querySelectorAll('*')) { if (n.shadowRoot) { const f = seek(n.shadowRoot); if (f) return f; }
+          if (n.tagName === 'IFRAME') { try { const f = n.contentDocument && seek(n.contentDocument); if (f) return f; } catch {} } } return null; };
+        return seek(document); })()`;
+      const { result } = await dbg.sendCommand('Runtime.evaluate', { expression: find });
+      if (!result?.objectId) throw fail('The file field is gone. Take a new snapshot.');
+      try {
+        await dbg.sendCommand('DOM.setFileInputFiles', { files, objectId: result.objectId });
+        await dbg.sendCommand('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: 'function () { this.removeAttribute("data-nova-upload"); }' });
+      } finally { dbg.sendCommand('Runtime.releaseObject', { objectId: result.objectId }).catch(() => {}); }
+    } finally { if (!attached && dbg.isAttached()) dbg.detach(); }
+  }
+  const noteNav = (wc, repeat) => navigations.set(wc, repeat);
+
+  return { pointerOf, listTabs, setInputFiles, noteNav, lastNavigation: wc => navigations.get(wc) || null, lastWc: () => lastWc, dialogNote, tab, setCurrent, view, front, page, pointer, drag, parseKey, sendKey, typeKeys, until, waitForLoad,
            waitForNetworkIdle, capturePage, captureWindow, captureFullPage, findInPage, frames, frameText, tabKey, focusedCtx, sleep, fail };
 }
 

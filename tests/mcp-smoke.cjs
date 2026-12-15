@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
   const client = new Client({ name: 'nova-test', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { Authorization: `Bearer ${added.token}` } } }));
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 62, 'the Phase 1 catalog');
+  assert.equal(tools.length, 86, 'the Phase 1 and 2 catalog');
   for (const name of ['snapshot', 'click', 'type_text', 'navigate', 'list_tabs', 'screenshot', 'request_user_takeover']) assert.ok(tools.some(t => t.name === name), name);
   const call = async (name, args = {}) => {
     const r = await client.callTool({ name, arguments: args });

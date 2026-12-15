@@ -1,13 +1,13 @@
 # Handoff: Nova MCP connector
 
-Dec 14, 2026. Read this first, then `Nova MCP connector plan.md` (in the user's Downloads folder), which is the plan being followed.
+Dec 14, 2026 (updated after Phase 2). Read this first, then `Nova MCP connector plan.md` (in the user's Downloads folder), which is the plan being followed.
 
 ## Where things stand
 
 - **Phase 0 (hardening): done.** Branch `mcp/phase-0-hardening`, 8 commits on top of `main` (`8d16b9d`, Nova 1.3.1).
 - **Phase 1 (local core): done and tested with Claude Code by the user.** Branch `mcp/phase-1-local-core`, branched from phase 0, 7 commits.
+- **Phase 2 (relay, forms, dialogs, downloads): built and tested locally.** Branch `mcp/phase-2-relay`, branched from phase 1. **Not deployed**: the relay is not on Railway yet, so the "Claude web drives your local Nova" check is still to do (see *Phase 2: what is left*).
 - **Nothing is pushed or merged.** The user commits through Claude, never pushes; they push and open PRs themselves.
-- **Next: Phase 2 (relay)**, see below.
 
 Repo root is the *nested* folder `C:\Users\gabet\Downloads\Nova-browser-main\Nova-browser-main` (remote `DevTeamStudios-git/Nova-browser`).
 
@@ -50,15 +50,39 @@ Tab ids given to AI apps are `"<ctx.id>.<tabId>"` (`ctx.id`, not the `windowCont
 
 Fixed rules: no typing into password/payment/one-time-code fields or cross-origin frames; their values are never returned; page content is prefixed as untrusted data.
 
+### Phase 2
+| File | Role |
+| --- | --- |
+| `relay/` | The public relay (own `package.json`, deploy root on Railway). `relay.js` OAuth server + `/mcp` + WebSocket `/device`; `tokens.js` signed tokens (no database); `supabase.js` sign-in and token checks; `pages.js` sign-in and "Approve in Nova" pages; `tools.json` the tool list served while Nova is offline (`node relay/make-tools.js`). Read `relay/README.md` |
+| `mcp/relay-client.js` | Nova's outbound WebSocket: links with the signed-in account once, then a device key; pairing bubble; runs relay requests through `handleMessage` (in-memory MCP transport in `mcp/index.js`) so the gate, pause and log apply |
+| `mcp/tools.js` | +24 tools (86): forms and files, dialogs and site permissions, downloads and documents |
+| `mcp/pdf.js` | PDF text with pdf.js in main |
+| `mcp/page-lib.js` | + `setField`, `clearField`, `submitForm`, `fillLogin`, `markUpload`; errors now come back as `{ error }` (before, thrown errors reached the AI app as "Script failed to execute") |
+
+Changed behaviour in Nova itself:
+- **Page dialogs (alert/confirm/prompt) show in Nova's bubble**, not native windows: `preload-page.js` replaces them in the page with a synchronous IPC call, `main.js requestPageDialog` shows the bubble (`permission-prompt.html` has message and text-field modes). `prompt()` works now (Electron had none). Pop-up windows outside tabs still use a native box. CDP was tried for dialogs and rejected: Electron leaves its native dialog on screen after CDP answers it.
+- **"Leave site?" while an AI app navigates** shows nothing and keeps the page; the app sees it and answers with `respond_dialog` (accepting asks as a risky step). The user's own navigations keep the native dialog.
+- Settings → AI apps: "Let AI apps on the web use Nova" switch, connector address, approved web apps. Upload/private policy rows now describe real tools.
+
+Rules added: `upload_file` only takes files inside the Downloads folder; `autofill_login` fills from the unlocked vault for the page's own https origin and never returns the password; with Ask, the user answers page dialogs, risky confirms and site permission requests in the bubble (the AI app is told to wait), and an earlier upload approval never grants a site permission.
+
+## Phase 2: what is left
+1. **Deploy the relay to Railway** (needs the user's go-ahead): service root `relay`, variables in `relay/README.md` (`RELAY_SECRET` random, `PUBLIC_URL` = the Railway domain). Then set `DEFAULT_RELAY_URL` in `mcp/relay-client.js` to that domain (currently a guess: `https://nova-relay-production.up.railway.app`) and regenerate nothing else.
+2. Google sign-in on the relay: add `<PUBLIC_URL>/auth/callback` to Supabase Redirect URLs, then `GOOGLE_SIGN_IN=1`.
+3. The "done" check: in Claude web, add the custom connector `<PUBLIC_URL>/mcp`, sign in, Allow in Nova, run a search-and-read task.
+4. Before Phase 3: security review of the relay, privacy policy page, quotas.
+
 ## Run, test, connect
 
 ```powershell
 npm ci        # npm 11: Electron's install script is approved in package.json "allowScripts"
 npm start     # dev profile: %APPDATA%\nova-browser (the installed app uses %APPDATA%\Nova Browser)
-npm test      # 18 tests; launches Electron with temp profiles
+npm test      # 23 tests; launches Electron with temp profiles (about 6 minutes)
 ```
 
 - `tests/mcp-smoke.cjs` drives real Nova with the SDK's own MCP client (auth, tools, policy, bubble, pause, private windows, pixel checks on screenshots).
+- `tests/mcp-phase2-smoke.cjs` covers the 24 Phase 2 tools (downloads go to a temp folder via `app.setPath('downloads')`).
+- `tests/relay.test.js` tests the relay alone (OAuth, pairing, routing, offline, kill switches); `tests/relay-smoke.cjs` runs real Nova against an in-process relay with a fake account service (`NOVA_RELAY_URL`).
 - **Any extra Nova instance you start (scripts, probes) must set `NOVA_UI_PORT=0`**, otherwise it collides with the user's running Nova on port 47531 and shows "Nova could not start".
 - The user's Claude Code has `nova` in **user scope** (`~/.claude.json`), key hint `nova_UTu-…`. A second unused entry `nova_KHnO…` may still exist in Nova. Nova only answers while it runs; a session only loads servers at start.
 - `.mcp.json` is git-ignored (it holds a key).
@@ -68,7 +92,9 @@ npm test      # 18 tests; launches Electron with temp profiles
 - Electron warns that `safeStorage.isEncryptionAvailable`/`decryptString` are deprecated (password vault, `password-vault.js`). Left alone: changing it touches stored passwords.
 - Notifications: Electron's check handler is yes/no, so an undecided site reads `Notification.permission === 'denied'` until it asks.
 - Site settings' JavaScript/Images/Pop-ups/Ads/Sound menus are stored but not enforced (pre-existing).
-- Not built in Phase 1: per-site policy overrides; the `upload`/`private`/`scripts` action types have no tools yet; a stdio shim; Claude Desktop (chat) is untested and probably needs the relay.
+- Not built yet: per-site policy overrides; tools for the `scripts` type and for cookies/storage/history (`private`); a stdio shim; Claude Desktop (chat) is untested and probably needs the relay.
+- Relay: refresh tokens are not rotated with reuse detection, and `/revoke` is remembered only until the relay restarts (removing the app in Nova is the real revocation). Sign-in pages are English only.
+- Dialogs: a page can still reach the native dialog through a fresh same-origin iframe's `alert`; Nova's preload only runs in the top frame.
 - MCP Ask waits for the user; clients with short request timeouts (the SDK client defaults to 60 s) can time out while the bubble is open.
 - macOS/Linux untested.
 

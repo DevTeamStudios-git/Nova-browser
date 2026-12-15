@@ -10,6 +10,8 @@ const T = {
   private: ['Read cookies, site storage or history', 'Lire les cookies, le stockage des sites ou l’historique', 'Leer cookies, almacenamiento o historial', 'Cookies, Website-Speicher oder Verlauf lesen', 'Cookie、サイトのデータ、履歴の読み取り', 'Ler cookies, armazenamento ou histórico'],
   scripts: ['Run a script or change settings', 'Exécuter un script ou modifier les paramètres', 'Ejecutar un script o cambiar la configuración', 'Ein Skript ausführen oder Einstellungen ändern', 'スクリプトの実行や設定の変更', 'Executar um script ou alterar definições'],
   pair: ['Use Nova on this computer from the web, through your Nova account', 'Utiliser Nova sur cet ordinateur depuis le web, via votre compte Nova', 'Usar Nova en este ordenador desde la web, con tu cuenta de Nova', 'Nova auf diesem Computer über das Web nutzen, mit Ihrem Nova-Konto', 'Nova アカウント経由で、ウェブからこのコンピューターの Nova を使用', 'Usar o Nova neste computador a partir da web, através da sua conta Nova'],
+  says: ['{app} says', '{app} indique', '{app} dice', '{app} meldet', '{app} からのメッセージ', '{app} diz'],
+  ok: ['OK', 'OK', 'Aceptar', 'OK', 'OK', 'OK'],
   allow: ['Allow', 'Autoriser', 'Permitir', 'Erlauben', '許可', 'Permitir'],
   block: ['Block', 'Bloquer', 'Bloquear', 'Blockieren', 'ブロック', 'Bloquear'],
   done: ['Done', 'Terminé', 'Listo', 'Fertig', '完了', 'Concluído'],
@@ -45,4 +47,11 @@ function pairText({ host, email, lang }) {
   return { lang: LANGS[i], ...split('wants', i), items, allow: T.allow[i], block: T.block[i], close: T.close[i] };
 }
 
-module.exports = { askText, takeoverText, pairText };
+// A page's alert / confirm / prompt: "<site> says", the message, OK / Cancel and a field for prompt.
+function dialogText({ type, message, defaultVal, lang }) {
+  const i = Math.max(0, LANGS.indexOf(lang));
+  return { lang: LANGS[i], ...split('says', i), items: [], message: String(message || ''), ...(type === 'prompt' ? { input: String(defaultVal || '') } : {}),
+           single: type === 'alert', allow: T.ok[i], block: T.cancel[i], close: T.close[i] };
+}
+
+module.exports = { askText, takeoverText, pairText, dialogText };

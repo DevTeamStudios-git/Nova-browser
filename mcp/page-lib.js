@@ -299,13 +299,13 @@ function novaMcpLib() {
     const list = [];
     walk(document.documentElement, [], (el, chain) => {
       if (el.tagName !== 'FORM') return;
-      const fields = [...el.elements].filter(f => f.type !== 'hidden' && visible(f)).map(f => {
+      const fields = [...el.elements].filter(f => f.type !== 'hidden' && (visible(f) || f.type === 'file')).map(f => {
         const d = describe(f, chain, addRef(f, chain));
         if (f.required) d.required = true;
         if (f.tagName === 'SELECT') d.options = [...f.options].slice(0, 50).map(o => clean(o.text, 60));
         return d;
       });
-      list.push({ name: clean(el.getAttribute('name') || el.id || el.getAttribute('aria-label'), 60), action: clean(el.action, 200), method: (el.method || 'get').toLowerCase(), fields });
+      list.push({ ref: 'e' + addRef(el, chain), name: clean(el.getAttribute('name') || el.id || el.getAttribute('aria-label'), 60), action: clean(el.action, 200), method: (el.method || 'get').toLowerCase(), search: isSearchForm(el), fields });
     });
     return { url: location.href, forms: list };
   }
@@ -351,14 +351,171 @@ function novaMcpLib() {
   }
   function resources() { return performance.getEntriesByType('resource').length; }
 
+  // ── Forms ─────────────────────────────────────────────────────────────────
+  // Values are set with the element's own setter and announced with input and
+  // change events, which frameworks (React, Vue…) listen to.
+  function setProp(el, prop, value) {
+    for (let p = el; p; p = Object.getPrototypeOf(p)) {
+      const d = Object.getOwnPropertyDescriptor(p, prop);
+      if (d?.set) { d.set.call(el, value); return; }
+    }
+    el[prop] = value;
+  }
+  function fire(el) {
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function fieldKind(el) {
+    if (el.tagName === 'SELECT') return 'select';
+    if (el.tagName === 'TEXTAREA') return 'text';
+    if (el.tagName !== 'INPUT') return el.isContentEditable ? 'editable' : null;
+    const t = (el.type || 'text').toLowerCase();
+    if (t === 'checkbox' || t === 'radio') return t;
+    if (['date', 'time', 'datetime-local', 'month', 'week'].includes(t)) return 'date';
+    if (t === 'range') return 'range';
+    if (t === 'file') return 'file';
+    if (['button', 'submit', 'reset', 'image', 'hidden'].includes(t)) return null;
+    return 'text';
+  }
+  const FORMATS = { date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-W01' };
+  function guard(t) {
+    if (isSensitive(t.el)) throw new Error('Nova never lets AI apps fill password, payment or one-time-code fields. Use autofill_login for saved passwords, or request_user_takeover.');
+    if (t.el.disabled || t.el.readOnly) throw new Error(`e${t.ref} is disabled or read-only`);
+  }
+  function pickOptions(el, wanted) {
+    const want = (Array.isArray(wanted) ? wanted : [wanted]).map(v => String(v));
+    const opts = [...el.options];
+    const norm = s => String(s).replace(/\s+/g, ' ').trim().toLowerCase();
+    const found = want.map(w => opts.find(o => o.value === w) || opts.find(o => norm(o.text) === norm(w)) || opts.find(o => norm(o.text).includes(norm(w)) && norm(w)));
+    const missing = want.filter((w, i) => !found[i]);
+    if (missing.length) throw new Error(`No option "${missing[0]}". Options: ${opts.slice(0, 30).map(o => o.text.trim()).join(' | ')}`);
+    if (found.length > 1 && !el.multiple) throw new Error('This list takes one choice');
+    if (found.some(o => o.disabled)) throw new Error('That option is disabled');
+    if (el.multiple) for (const o of opts) o.selected = found.includes(o);
+    else setProp(el, 'value', found[0].value);
+    fire(el);
+    return [...el.selectedOptions].map(o => clean(o.text, 80));
+  }
+  function setField({ ref, selector, value, checked, kind: only }) {
+    const t = resolve({ ref, selector });
+    const el = t.el;
+    const kind = fieldKind(el);
+    const role = el.getAttribute('role');
+    // ARIA checkboxes and switches: the tool clicks them like a person would.
+    if (!kind && ['checkbox', 'switch', 'radio', 'menuitemcheckbox'].includes(role) && (only === 'check' || checked != null)) {
+      const on = el.getAttribute('aria-checked') === 'true';
+      return { ref: 'e' + t.ref, kind: role, checked: on, click: on !== !!checked ? locate({ ref: 'e' + t.ref }) : null };
+    }
+    if (!kind) throw new Error(`e${t.ref} is not a form field${role === 'combobox' || role === 'listbox' ? ' (a custom list: click it, then click the option)' : ''}`);
+    guard(t);
+    if (only === 'check' && kind !== 'checkbox' && kind !== 'radio') throw new Error(`e${t.ref} is not a checkbox or radio button`);
+    if (only === 'select' && kind !== 'select') throw new Error(`e${t.ref} is not a list (select). For custom lists, click it, then click the option.`);
+    if (only === 'date' && kind !== 'date') throw new Error(`e${t.ref} is not a date or time field`);
+    if (only === 'range' && kind !== 'range') throw new Error(`e${t.ref} is not a slider${role === 'slider' ? ' input (an ARIA slider: focus it and press arrow keys)' : ''}`);
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (kind === 'file') throw new Error('Use upload_file for file fields');
+    if (kind === 'checkbox' || kind === 'radio') {
+      const want = checked != null ? !!checked : !(value === false || /^(false|off|no|0|)$/i.test(String(value ?? 'true')));
+      if (kind === 'radio' && !want) throw new Error('A radio button is turned off by choosing another one');
+      if (el.checked !== want) el.click();
+      return { ref: 'e' + t.ref, kind, checked: el.checked };
+    }
+    if (kind === 'select') return { ref: 'e' + t.ref, kind, selected: pickOptions(el, value) };
+    if (kind === 'editable') {
+      el.focus();
+      el.ownerDocument.execCommand('selectAll');
+      el.ownerDocument.execCommand('insertText', false, String(value ?? ''));
+      return { ref: 'e' + t.ref, kind, value: clean(el.innerText, 80) };
+    }
+    const v = String(value ?? '');
+    el.focus?.();
+    setProp(el, 'value', v);
+    fire(el);
+    if (kind === 'date' && v && el.value !== v) { setProp(el, 'value', ''); throw new Error(`Use the format ${FORMATS[el.type] || 'the field expects'} for this field`); }
+    if (kind === 'range') return { ref: 'e' + t.ref, kind, value: el.value, min: el.min || '0', max: el.max || '100' };
+    return { ref: 'e' + t.ref, kind, value: valueOf(el) };
+  }
+  function clearField({ ref, selector }) {
+    const t = resolve({ ref, selector });
+    const kind = fieldKind(t.el);
+    if (!kind || kind === 'checkbox' || kind === 'radio' || kind === 'range') throw new Error(`e${t.ref} cannot be cleared${kind === 'checkbox' ? ' (use set_checkbox)' : ''}`);
+    if (isSensitive(t.el)) throw new Error('Nova does not touch password, payment or one-time-code fields');
+    if (t.el.disabled || t.el.readOnly) throw new Error(`e${t.ref} is disabled or read-only`);
+    if (kind === 'file') { setProp(t.el, 'value', ''); fire(t.el); return { ref: 'e' + t.ref, kind }; }
+    if (kind === 'select') { t.el.selectedIndex = t.el.multiple ? -1 : 0; fire(t.el); return { ref: 'e' + t.ref, kind, selected: [...t.el.selectedOptions].map(o => clean(o.text, 80)) }; }
+    if (kind === 'editable') { t.el.focus(); t.el.ownerDocument.execCommand('selectAll'); t.el.ownerDocument.execCommand('delete'); return { ref: 'e' + t.ref, kind }; }
+    setProp(t.el, 'value', ''); fire(t.el);
+    return { ref: 'e' + t.ref, kind };
+  }
+  // Searching is not a consequential submit (same rule as Enter in focusedInfo).
+  function isSearchForm(form) {
+    const named = [...form.elements].some(f => /^(q|query|search|s|k|keywords?|term)$/i.test(f.name || '') || (f.type || '').toLowerCase() === 'search');
+    return named || /search/i.test([form.getAttribute('role'), form.action, form.id, form.className].join(' ')) || (form.getAttribute('method') || 'get').toLowerCase() === 'get';
+  }
+  function formFor({ ref, selector }) {
+    const t = resolve({ ref, selector });
+    const form = t.el.tagName === 'FORM' ? t.el : t.el.form || t.el.closest('form');
+    if (!form) throw new Error(`e${t.ref} is not in a form`);
+    return { form, t };
+  }
+  function formInfo(args) {
+    const { form } = formFor(args);
+    return { action: clean(form.action, 200), method: (form.method || 'get').toLowerCase(), search: isSearchForm(form), label: labelOf(form) || clean(form.getAttribute('name') || form.id, 60) };
+  }
+  function submitForm(args) {
+    const { form } = formFor(args);
+    const submitter = args.submitter ? resolve({ ref: args.submitter }).el : null;
+    const invalid = [...form.elements].filter(f => f.willValidate && !f.checkValidity());
+    if (invalid.length) {
+      invalid[0].reportValidity?.();
+      return { submitted: false, invalid: invalid.slice(0, 10).map(f => ({ ref: 'e' + addRef(f, []), label: labelOf(f), message: f.validationMessage })) };
+    }
+    form.requestSubmit(submitter && (submitter.form === form) ? submitter : undefined);
+    return { submitted: true };
+  }
+  // Fills a saved login into the page. The values come from Nova's vault and are never returned.
+  function fillLogin({ username, password }) {
+    let pw = null, chainOf = [];
+    walk(document.documentElement, [], (el, chain) => {
+      if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password' && visible(el) && !el.disabled) { pw = el; chainOf = chain; return false; }
+    });
+    if (!pw) throw new Error('No visible password field on this page');
+    const scope = pw.form || pw.ownerDocument;
+    const candidates = [...scope.querySelectorAll('input')].filter(i => i !== pw && visible(i) && !i.disabled && /^(text|email|tel|)$/i.test(i.type || '')
+      && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const user = candidates.find(i => /username|email/i.test(i.autocomplete || '')) || candidates[candidates.length - 1] || null;
+    if (user && username) { user.focus(); setProp(user, 'value', username); fire(user); }
+    pw.focus(); setProp(pw, 'value', password); fire(pw);
+    return { filled: true, username_field: !!user, ref: 'e' + addRef(pw, chainOf) };
+  }
+  // Tags a file field so the main process can find it through the DevTools protocol.
+  function markUpload({ ref, selector, token }) {
+    let el;
+    if (ref || selector) el = resolve({ ref, selector }).el;
+    else {
+      const all = [];
+      walk(document.documentElement, [], e => { if (e.tagName === 'INPUT' && (e.type || '').toLowerCase() === 'file') all.push(e); });
+      if (all.length !== 1) throw new Error(all.length ? `The page has ${all.length} file fields: give a ref (get_forms lists them)` : 'No file field on this page');
+      el = all[0];
+    }
+    if (el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'file') throw new Error('That element is not a file field');
+    if (el.disabled) throw new Error('That file field is disabled');
+    el.setAttribute('data-nova-upload', token);
+    return { multiple: el.multiple, accept: el.accept || '', label: labelOf(el) };
+  }
+
   return { snapshot, locate, atPoint, focus, selectAllInFocused, focusedInfo, scroll, scrollTo, text, markdown, html, links,
-           images, forms, tables, metadata, selection, element, query, has, resources, rect: a => rectOf(resolve(a)) };
+           images, forms, tables, metadata, selection, element, query, has, resources, rect: a => rectOf(resolve(a)),
+           setField, clearField, formInfo, submitForm, fillLogin, markUpload };
 }
 
 const PAGE_WORLD = 1339;
 // Builds the code for one call. The library is created once per page load.
+// Errors come back as { error } (a thrown error would only reach main as
+// "Script failed to execute"), so the AI app reads the real reason.
 function pageCall(fn, args = {}) {
-  return `(globalThis.__novaMcpLib ||= (${novaMcpLib.toString()})()).${fn}(${JSON.stringify(args)})`;
+  return `(() => { try { return { value: (globalThis.__novaMcpLib ||= (${novaMcpLib.toString()})()).${fn}(${JSON.stringify(args)}) }; }
+    catch (e) { return { error: String(e && e.message || e) }; } })()`;
 }
 
 module.exports = { pageCall, PAGE_WORLD, novaMcpLib };

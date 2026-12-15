@@ -127,6 +127,8 @@ let savedExts    = readJ(EXT_FILE,  []);
 let loadedExts   = [];
 const dlMap      = new Map();
 let dlId         = 0;
+const dlItems    = new Map();                      // id → DownloadItem while it runs (cancel)
+const dlEvents   = new (require('events'))();      // 'started' / 'done' for AI apps waiting on downloads
 let blockedCount = 0;
 
 // ── Tracker blocking ──────────────────────────────────────────────────────────
@@ -283,9 +285,12 @@ function installSessionHooks(ses) {
   ses.on('will-download', (e, item) => {
     const id = ++dlId, filename = item.getFilename(), savePath = uniqueDownloadPath(filename);
     item.setSavePath(savePath);
-    const info = { id, filename: path.basename(savePath), url: item.getURL(), path: savePath, size: item.getTotalBytes(), received: 0, state: 'progressing' };
+    const info = { id, filename: path.basename(savePath), url: item.getURL(), path: savePath, size: item.getTotalBytes(), received: 0, state: 'progressing',
+                   mime: item.getMimeType(), started: Date.now(), isPrivate: !ses.isPersistent() };
     dlMap.set(id, info);
+    dlItems.set(id, item);
     broadcast('download-started', info);
+    dlEvents.emit('started', info);
     item.on('updated', () => {
       info.received = item.getReceivedBytes();
       info.size = item.getTotalBytes() || info.size;
@@ -294,6 +299,8 @@ function installSessionHooks(ses) {
     });
     item.on('done', (e, state) => {
       info.state = state; info.received = item.getReceivedBytes();
+      dlItems.delete(id);
+      dlEvents.emit('done', info);
       broadcast('download-complete', { id, state, path: savePath, filename: info.filename });
       broadcast(state === 'completed' ? 'download-done' : 'download-error', { id, state, path: savePath, filename: info.filename });
     });
@@ -967,6 +974,10 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // ALLOWS the unload; doing nothing keeps the user on the page.
   onPage('will-prevent-unload', (event) => {
     if (ctx.mainWindow.isDestroyed()) { event.preventDefault(); return; }
+    // An AI app's leave was confirmed through respond_dialog: leave once.
+    if (pageWc._novaLeaveOnce) { pageWc._novaLeaveOnce = false; event.preventDefault(); return; }
+    // An AI app is navigating: stay, and let it ask through respond_dialog (no blocking dialog).
+    if (mcp?.isAiActing(pageWc)) { registerLeaveDialog(ctx, tabId, pageWc); return; }
     let host = '';
     try { host = new URL(pageWc.getURL()).hostname; } catch {}
     const choice = dialog.showMessageBoxSync(ctx.mainWindow, {
@@ -1541,27 +1552,76 @@ ipcMain.handle('vpn-get-state', (e) => {
 const _pendingPageDialogs = new Map(); // id → { resolve, sender }
 let _pageDialogSeq = 0;
 
+// Tabs show alert/confirm/prompt in Nova's bubble under the address bar, tied to
+// their tab like Chrome's tab-modal dialogs. The page waits (synchronous IPC from
+// preload-page.js) until the user, or an AI app through respond_dialog, answers.
 function requestPageDialog(sender, { type, msg, defaultVal }) {
+  type = ['alert', 'confirm', 'prompt'].includes(type) ? type : 'alert';
   const fallback = type === 'confirm' ? false : null;
-  let ctx = null, tabId = null;
-  windowContexts.forEach(c => {
-    c.views.forEach((v, tid) => { if (v.webContents === sender) { ctx = c; tabId = tid; } });
-  });
-  if (!ctx || ctx.mainWindow.isDestroyed()) return Promise.resolve(fallback);
-
   let origin = '';
   try { origin = new URL(sender.getURL()).hostname; } catch {}
-
+  const message = String(msg ?? '').slice(0, 4000);
+  const def = defaultVal == null ? '' : String(defaultVal).slice(0, 2000);
+  const owner = findViewOwner(sender);
+  if (!owner || owner.ctx.mainWindow.isDestroyed()) {
+    // Pages outside tabs (sign-in pop-ups) keep a dialog on their own window.
+    const win = BrowserWindow.fromWebContents(sender);
+    if (!win || win.isDestroyed() || type === 'prompt') return Promise.resolve(fallback);
+    return dialog.showMessageBox(win, { type: type === 'confirm' ? 'question' : 'info', title: origin || 'Nova', message,
+      buttons: type === 'confirm' ? ['OK', 'Cancel'] : ['OK'], defaultId: 0, cancelId: type === 'confirm' ? 1 : 0 })
+      .then(r => type === 'confirm' ? r.response === 0 : null, () => fallback);
+  }
+  const { ctx, tabId } = owner;
   const id = 'pd_' + (++_pageDialogSeq);
-  return new Promise(resolve => {
-    _pendingPageDialogs.set(id, { resolve, sender });
-    // If the tab goes away before the user answers, release the waiting page
-    sender.once('destroyed', () => {
-      if (_pendingPageDialogs.has(id)) { _pendingPageDialogs.delete(id); resolve(fallback); }
-    });
-    ctx.mainWindow.webContents.send('page-dialog-show', { id, type, msg, defaultVal, origin, tabId });
+  const ac = new AbortController();
+  const entry = { id, type, message, defaultVal: def, origin, tabId, ctx, wc: sender, opened: Date.now(), answer: null, ac };
+  _pendingPageDialogs.set(id, entry);
+  let value = def;
+  const lang = ctx._lang || 'en';
+  return askInBubble(ctx, tabId, sender, {
+    host: origin || 'This page', signal: ac.signal, onValue: v => { value = v; },
+    makeText: l => require('./mcp/text').dialogText({ type, message, defaultVal: def, lang: l || lang }),
+  }).then(choice => {
+    _pendingPageDialogs.delete(id);
+    const a = entry.answer || { accept: choice === 'allow', text: value };
+    if (type === 'confirm') return !!a.accept;
+    if (type === 'prompt') return a.accept ? String(a.text ?? '') : null;
+    return null;
   });
 }
+// "Leave site?" while an AI app navigates: nothing is shown and the page stays;
+// the AI app sees the pending question and answers it with respond_dialog.
+function registerLeaveDialog(ctx, tabId, wc) {
+  for (const e of _pendingPageDialogs.values()) if (e.wc === wc && e.type === 'beforeunload') return;
+  let origin = ''; try { origin = new URL(wc.getURL()).hostname; } catch {}
+  const id = 'pd_' + (++_pageDialogSeq);
+  const entry = { id, type: 'beforeunload', message: 'Leave site? Changes you made may not be saved.', defaultVal: '', origin, tabId, ctx, wc, opened: Date.now(),
+    retry: mcp?.lastNavigation(wc) || null };
+  _pendingPageDialogs.set(id, entry);
+  const clear = () => _pendingPageDialogs.delete(id);
+  setTimeout(clear, 5 * 60000);
+  wc.once('did-navigate', clear);
+  wc.once('destroyed', clear);
+}
+// What AI apps may see and answer (mcp/ tools get_pending_dialog / respond_dialog)
+const pageDialogs = {
+  pending(wc) {
+    for (const e of _pendingPageDialogs.values()) if (e.wc === wc && e.type) return { id: e.id, type: e.type, message: e.message, default_text: e.defaultVal, site: e.origin, opened: e.opened };
+    return null;
+  },
+  respond(wc, { accept, text }) {
+    const e = [..._pendingPageDialogs.values()].find(x => x.wc === wc && x.type);
+    if (!e) return null;
+    if (e.type === 'beforeunload') {
+      _pendingPageDialogs.delete(e.id);
+      if (accept && !wc.isDestroyed()) { wc._novaLeaveOnce = true; setTimeout(() => { wc._novaLeaveOnce = false; }, 10000); e.retry?.(); }
+      return e;
+    }
+    e.answer = { accept: !!accept, text: text == null ? e.defaultVal : String(text) };
+    e.ac.abort();
+    return e;
+  },
+};
 
 // Blocking alert/confirm/prompt: the page waits until returnValue is set
 ipcMain.on('page-dialog-sync', (e, payload) => {
@@ -1838,8 +1898,13 @@ function installPermissions(ses) {
       // sign-in windows) fall back to a native dialog.
       const owner = findViewOwner(webContents);
       if (owner && !owner.ctx.mainWindow.isDestroyed()) {
-        const choice = await askInBubble(owner.ctx, owner.tabId, webContents, { host, makeText: lang => sitePermissions.promptText({ ids, lang }) });
-        return { allow: choice === 'allow', remember: choice !== 'dismiss' };
+        const entry = { wc: webContents, host, ids, canRemember, decided: null, remember: true, ac: new AbortController() };
+        pendingPermissionAsks.add(entry);
+        try {
+          const choice = await askInBubble(owner.ctx, owner.tabId, webContents, { host, signal: entry.ac.signal, makeText: lang => sitePermissions.promptText({ ids, lang }) });
+          const c = entry.decided || choice;
+          return { allow: c === 'allow', remember: c !== 'dismiss' && entry.remember };
+        } finally { pendingPermissionAsks.delete(entry); }
       }
       const win = windowForContents(webContents);
       if (!win || win.isDestroyed()) return { allow: false };
@@ -1857,6 +1922,29 @@ function installPermissions(ses) {
   ses.setDevicePermissionHandler?.(() => false); // no USB/HID/serial/Bluetooth chooser yet
 }
 app.on('session-created', installPermissions);
+// Site permission requests waiting in a tab's bubble, and stored choices, for AI apps.
+const pendingPermissionAsks = new Set();
+const SITE_PERMISSION_IDS = ['camera', 'microphone', 'geolocation', 'notifications', 'midi', 'clipboard', 'screen', 'idle', 'windows', 'external'];
+const sitePermissionsApi = {
+  ids: SITE_PERMISSION_IDS,
+  pending(wc) { for (const e of pendingPermissionAsks) if (e.wc === wc) return { site: e.host, permissions: e.ids }; return null; },
+  respond(wc, { allow, remember }) {
+    for (const e of pendingPermissionAsks) if (e.wc === wc) { e.decided = allow ? 'allow' : 'block'; e.remember = remember !== false; e.ac.abort(); return true; }
+    return false;
+  },
+  list(host) {
+    const pick = h => Object.fromEntries(Object.entries(sitePerms[h] || {}).filter(([id]) => SITE_PERMISSION_IDS.includes(id)));
+    if (host) return { [host]: pick(host) };
+    return Object.fromEntries(Object.keys(sitePerms).map(h => [h, pick(h)]).filter(([, v]) => Object.keys(v).length));
+  },
+  set(host, id, state) {
+    if (!SITE_PERMISSION_IDS.includes(id) || !['granted', 'denied', 'ask'].includes(state)) throw new Error('Unknown permission or state');
+    if (!Object.hasOwn(sitePerms, host)) sitePerms[host] = {};
+    if (state === 'ask') delete sitePerms[host][id]; else sitePerms[host][id] = state;
+    saveSitePerms();
+  },
+  reset(host) { if (sitePerms[host]) for (const id of SITE_PERMISSION_IDS) delete sitePerms[host][id]; saveSitePerms(); },
+};
 
 // ── Permission bubble ─────────────────────────────────────────────────────────
 // Like Chrome/Edge: a bubble hangs under the address bar's lock while the tab that
@@ -1911,20 +1999,21 @@ function updatePrompt(ctx) {
 // One bubble per window at a time; later requests wait their turn.
 // makeText(lang) builds the text in the interface language. Navigating away,
 // closing the tab or the window, or an abort signal dismisses it.
-function askInBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate = true, signal } = {}) {
-  const turn = (ctx._promptQueue || Promise.resolve()).then(() => showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal }));
+function askInBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate = true, signal, onValue } = {}) {
+  const turn = (ctx._promptQueue || Promise.resolve()).then(() => showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal, onValue }));
   ctx._promptQueue = turn.then(() => {}, () => {});
   return turn;
 }
-function showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal }) {
+function showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal, onValue }) {
   const id = ++promptSeq;
   if (signal?.aborted || wc.isDestroyed() || ctx.mainWindow.isDestroyed()) return Promise.resolve('dismiss');
   return new Promise(resolve => {
     const onNavigate = e => { if (e.isMainFrame && !e.isSameDocument) done('dismiss'); };
     const onGone = () => done('dismiss');
     const onAbort = () => done('dismiss');
-    function done(choice) {
+    function done(choice, value) {
       if (ctx.prompt?.id !== id) return;
+      if (value !== undefined) onValue?.(value);
       ctx.prompt = null;
       if (!wc.isDestroyed()) { wc.removeListener('did-start-navigation', onNavigate); wc.removeListener('destroyed', onGone); }
       signal?.removeEventListener('abort', onAbort);
@@ -1938,18 +2027,20 @@ function showBubble(ctx, tabId, wc, { host, makeText, dismissOnNavigate, signal 
     const view = getPromptView(ctx);
     view._ready.then(async () => {
       let ui = { theme: 'dark', lang: 'en' };
-      try { ui = await ctx.mainWindow.webContents.executeJavaScript('({ theme: document.documentElement.dataset.theme, lang: window.novaI18n?.getLanguage?.() || "en" })'); } catch {}
+      try { ui = await ctx.mainWindow.webContents.executeJavaScript('({ theme: document.documentElement.dataset.theme, lang: window.novaI18n?.getLanguage?.() || "en" })'); ctx._lang = ui.lang; } catch {}
       if (ctx.prompt?.id !== id || view.webContents.isDestroyed()) return;
-      view.webContents.send('permission-prompt-show', { id, host, theme: ui.theme, private: isPrivateTab(ctx, tabId), text: makeText(ui.lang) });
+      const text = makeText(ui.lang);
+      view.webContents.send('permission-prompt-show', { id, host, theme: ui.theme, private: isPrivateTab(ctx, tabId), text });
       updatePrompt(ctx);
+      if (typeof text.message === 'string') view.webContents.focus(); // page dialogs take the keyboard, like the built-in ones
     });
   });
 }
 const promptOwner = sender => [...windowContexts.values()].find(c => c.promptView?.webContents === sender);
-ipcMain.on('permission-prompt-answer', (e, { id, choice } = {}) => {
+ipcMain.on('permission-prompt-answer', (e, { id, choice, value } = {}) => {
   const ctx = promptOwner(e.sender);
   if (!ctx?.prompt || ctx.prompt.id !== id || !['allow', 'block', 'dismiss'].includes(choice)) return;
-  ctx.prompt.done(choice);
+  ctx.prompt.done(choice, typeof value === 'string' ? value.slice(0, 2000) : undefined);
 });
 // ── MCP connector (mcp/) ──────────────────────────────────────────────────────
 // AI apps on this computer drive Nova through mcp/. This is the glue: tab
@@ -1974,6 +2065,25 @@ ipcMain.on('mcp-ui-result', (e, { id, result, error } = {}) => {
 function startMcp() {
   mcp = createMcp({
     windowContexts, isPrivateTab, uiCommand, askInBubble, dataDir: DATA_DIR, version: APP_VERSION,
+    pageDialogs, sitePermissions: sitePermissionsApi, downloadsDir: DL_DIR, docFileFor: u => docFileForViewerURL(u)?.path || null,
+    downloads: { list: () => [...dlMap.values()].filter(d => !d.isPrivate), get: id => { const d = dlMap.get(id); return d && !d.isPrivate ? d : null; },
+                 cancel: id => { const it = dlItems.get(id); if (!it || dlMap.get(id)?.isPrivate) return false; it.cancel(); return true; }, events: dlEvents },
+    // The vault's login for the page's own origin, only while the vault is unlocked. Never sent to AI apps.
+    loginFor(wc, username) {
+      let origin = null;
+      try { const u = new URL(wc.getURL()); if (u.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) origin = u.origin.toLowerCase(); } catch {}
+      if (!origin) return { error: 'Saved passwords are only filled on https pages.' };
+      if (!vault.exists()) return { error: 'Nova has no saved passwords.' };
+      if (!vault.isUnlocked()) return { error: 'The password vault is locked. Use request_user_takeover to ask the user to unlock it (Settings → Passwords) or sign in themselves.' };
+      const found = vault.findForOrigin(origin);
+      if (!found.length) return { error: 'No saved password for this site.' };
+      const pick = username ? found.find(m => m.username === username) : found.length === 1 ? found[0] : null;
+      if (!pick) return { error: 'Several accounts are saved for this site. Call again with username.', usernames: found.map(m => m.username) };
+      const entry = vault.get(pick.id);
+      if (!entry || !originsMatch(entry.origin, origin)) return { error: 'No saved password for this site.' };
+      pmTouch();
+      return { username: entry.username, password: entry.password };
+    },
     goBack: goBackFromView,
     cursor: (v, type, x, y) => { try { if (!v.webContents.isDestroyed()) v.webContents.send('nova-overlay', { type, x, y }); } catch {} },
     keysInFlight: on => { mcpKeysInFlight = on; },
@@ -1999,7 +2109,12 @@ mcpUi('mcp-resume', () => { mcp.control.resume(); return mcp.status(); });
 mcpUi('mcp-log', () => mcp.log.recent({ limit: 100 }));
 // AI apps on the web (the relay): on/off, the signed-in account's session from the UI, approved apps
 mcpUi('mcp-relay-enabled', ({ enabled }) => mcp.setRelayEnabled(!!enabled));
-mcpUi('mcp-relay-session', ({ session, event }) => mcp.relaySession(session && typeof session === 'object' ? session : null, String(event || '')));
+// Every window reports the account session; private windows' reports are ignored.
+ipcMain.handle('mcp-relay-session', (e, { session: s, event } = {}) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx || ctx.isPrivate || !mcp) return null;
+  return mcp.relaySession(s && typeof s === 'object' ? s : null, String(event || ''));
+});
 mcpUi('mcp-remove-app', ({ id }) => mcp.removeGrant(String(id)));
 
 ipcMain.on('permission-prompt-resize', (e, { height } = {}) => {
@@ -2607,7 +2722,7 @@ ipcMain.handle('ai-request', (e, request) => {
 // ── Dialog response from renderer ────────────────────────────────────────────
 ipcMain.on('dialog-response', (e, { id, result }) => {
   const pending = _pendingPageDialogs.get(id);
-  if (!pending) return;
+  if (!pending?.resolve) return;
   _pendingPageDialogs.delete(id);
   pending.resolve(result);
 });

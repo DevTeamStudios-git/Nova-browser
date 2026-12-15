@@ -1706,5 +1706,812 @@
   "execution": {
    "taskSupport": "forbidden"
   }
+ },
+ {
+  "name": "fill_form",
+  "title": "Fill form",
+  "description": "Sets several fields at once: text, lists (option text or value), checkboxes (true/false), dates and sliders. Use refs from snapshot or get_forms. Never fills password, payment or one-time-code fields.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "fields": {
+     "minItems": 1,
+     "maxItems": 50,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+        "type": "string"
+       },
+       "selector": {
+        "description": "CSS selector, used when no ref is given",
+        "type": "string"
+       },
+       "value": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 10000
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 500
+          }
+         }
+        ]
+       }
+      },
+      "required": [
+       "value"
+      ]
+     }
+    }
+   },
+   "required": [
+    "fields"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Fill form",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "select_option",
+  "title": "Select option",
+  "description": "Chooses an option in a list (select), by its text or value. Give several values for lists that allow several choices. For custom lists, click them instead.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "minItems": 1,
+       "maxItems": 50,
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Select option",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "set_checkbox",
+  "title": "Set checkbox",
+  "description": "Checks or unchecks a checkbox or switch, or chooses a radio button.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "checked": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Set checkbox",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "set_date",
+  "title": "Set date",
+  "description": "Sets a date or time field. Formats: date YYYY-MM-DD, time HH:MM, datetime-local YYYY-MM-DDTHH:MM, month YYYY-MM, week YYYY-W05.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "value": {
+     "type": "string",
+     "maxLength": 40
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Set date",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "set_slider",
+  "title": "Set slider",
+  "description": "Sets a range slider (input type=range) to a value.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "value": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Set slider",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "clear_field",
+  "title": "Clear field",
+  "description": "Empties a text, date, list or file field.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Clear field",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "submit_form",
+  "title": "Submit form",
+  "description": "Submits a form (give the form's ref from get_forms, or any field in it), checking required fields first. Asks the user first unless it is a search.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "submitter_ref": {
+     "description": "The submit button to use, when the form has several",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Submit form",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "upload_file",
+  "title": "Upload file",
+  "description": "Puts files from the Downloads folder into a file field (ref from get_forms; without one, the page's only file field). The user is asked first by default. For other files, use request_user_takeover.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "files": {
+     "minItems": 1,
+     "maxItems": 10,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+     },
+     "description": "File names in the Downloads folder (as list_downloads shows them), or full paths inside it"
+    }
+   },
+   "required": [
+    "files"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Upload file",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "autofill_login",
+  "title": "Fill saved login",
+  "description": "Fills the username and password saved in Nova for this site. The password is never shown to you. Needs the vault unlocked by the user.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "username": {
+     "description": "Which saved account, when several are saved for the site",
+     "type": "string",
+     "maxLength": 256
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Fill saved login",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_pending_dialog",
+  "title": "Get pending dialog",
+  "description": "The alert, confirm, prompt or \"Leave site?\" question a page is waiting on, if any.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get pending dialog",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "respond_dialog",
+  "title": "Answer dialog",
+  "description": "Answers the page's dialog: accept (OK / Leave) or dismiss (Cancel / Stay), with text for a prompt.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "accept": {
+     "type": "boolean"
+    },
+    "text": {
+     "description": "Answer for a prompt dialog",
+     "type": "string",
+     "maxLength": 2000
+    }
+   },
+   "required": [
+    "accept"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Answer dialog",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_permission_request",
+  "title": "Get permission request",
+  "description": "A site permission request (camera, microphone, location, notifications…) waiting in this tab, if any.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get permission request",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "respond_permission",
+  "title": "Answer permission request",
+  "description": "Allows or blocks the site permission request waiting in this tab. Allowing needs the user's \"Upload files and grant permissions\" setting to be Allow.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "allow": {
+     "type": "boolean"
+    },
+    "remember": {
+     "default": true,
+     "description": "Remember for this site (never in private windows)",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "allow"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Answer permission request",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "list_site_permissions",
+  "title": "List site permissions",
+  "description": "Permissions you or the user allowed or blocked per site (camera, microphone, location…).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "host": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 253,
+     "pattern": "^[a-z0-9.-]+$"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "List site permissions",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "set_site_permission",
+  "title": "Set site permission",
+  "description": "Allows, blocks or resets (ask) one permission for a site. Asks the user first by default.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "host": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 253,
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "permission": {
+     "type": "string",
+     "enum": [
+      "camera",
+      "microphone",
+      "geolocation",
+      "notifications",
+      "midi",
+      "clipboard",
+      "screen",
+      "idle",
+      "windows",
+      "external"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "allow",
+      "block",
+      "ask"
+     ]
+    }
+   },
+   "required": [
+    "host",
+    "permission",
+    "state"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Set site permission",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "reset_site_permissions",
+  "title": "Reset site permissions",
+  "description": "Forgets every permission choice for a site, so it must ask again.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "host": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 253,
+     "pattern": "^[a-z0-9.-]+$"
+    }
+   },
+   "required": [
+    "host"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Reset site permissions",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "list_downloads",
+  "title": "List downloads",
+  "description": "Downloads from this session (files saved in the Downloads folder). Private windows' downloads are never listed.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "List downloads",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_download",
+  "title": "Wait for download",
+  "description": "Waits until a download finishes: one by id, or else the next one to start (or one already running).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "timeout": {
+     "description": "Milliseconds (default 60000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 600000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for download",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "read_download",
+  "title": "Read download",
+  "description": "Text of a finished download (text files and PDFs).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "pages": {
+     "description": "PDF pages, such as \"3\" or \"2-5\"",
+     "type": "string",
+     "maxLength": 20
+    },
+    "max_chars": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 200000
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Read download",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "cancel_download",
+  "title": "Cancel download",
+  "description": "Stops a running download.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Cancel download",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "open_document",
+  "title": "Open document",
+  "description": "Opens a finished download (PDF or text file) in a new tab, in Nova's viewer.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Open document",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "read_pdf",
+  "title": "Read PDF",
+  "description": "Text of the PDF shown in a tab, or of a downloaded PDF (id).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "pages": {
+     "description": "Such as \"3\" or \"2-5\"",
+     "type": "string",
+     "maxLength": 20
+    },
+    "max_chars": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 200000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Read PDF",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "print_to_pdf",
+  "title": "Print to PDF",
+  "description": "Saves the page as a PDF in the Downloads folder.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "landscape": {
+     "type": "boolean"
+    },
+    "background": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Print to PDF",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "save_page",
+  "title": "Save page",
+  "description": "Saves the page in the Downloads folder: html (with its files) or mhtml (one file).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "format": {
+     "default": "mhtml",
+     "type": "string",
+     "enum": [
+      "html",
+      "mhtml"
+     ]
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Save page",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
  }
 ]

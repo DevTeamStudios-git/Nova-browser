@@ -1,10 +1,29 @@
 /**
- * Web pages use Chromium's native alert, confirm and prompt implementations.
- * These methods are synchronous: asynchronous replacements return before the
- * user answers and can break forms, navigation and page state.
  * Keep this preload isolated from the page's JavaScript world.
+ *
+ * alert, confirm and prompt open in Nova's own bubble (main.js requestPageDialog)
+ * instead of a native window. They stay synchronous: the page waits on a
+ * synchronous IPC call until the user (or an AI app, through respond_dialog)
+ * answers, exactly as with the built-in dialogs.
  */
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
+
+try {
+  contextBridge.executeInMainWorld({
+    func: ask => {
+      const make = (name, fn) => {
+        const f = { [name](...args) { return fn(...args); } }[name];
+        Object.defineProperty(f, 'toString', { value: () => `function ${name}() { [native code] }` });
+        return f;
+      };
+      const text = v => (v === undefined ? '' : String(v));
+      window.alert = make('alert', m => { ask('alert', text(m), null); });
+      window.confirm = make('confirm', m => !!ask('confirm', text(m), null));
+      window.prompt = make('prompt', (m, d) => { const r = ask('prompt', text(m), text(d)); return r == null ? null : String(r); });
+    },
+    args: [(type, msg, defaultVal) => ipcRenderer.sendSync('page-dialog-sync', { type, msg, defaultVal })],
+  });
+} catch {}
 
 // Client hints in the page's own world must match the Sec-CH-UA headers main.js
 // sends: Chrome lists "Google Chrome" next to "Chromium". On Google's sign-in host

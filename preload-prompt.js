@@ -4,6 +4,6 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('novaPrompt', {
   onShow: cb => ipcRenderer.on('permission-prompt-show', (_e, prompt) => cb(prompt)),
-  answer: (id, choice) => ipcRenderer.send('permission-prompt-answer', { id, choice }),
+  answer: (id, choice, value) => ipcRenderer.send('permission-prompt-answer', { id, choice, value }),
   resize: height => ipcRenderer.send('permission-prompt-resize', { height }),
 });
