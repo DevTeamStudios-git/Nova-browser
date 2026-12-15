@@ -97,8 +97,12 @@ function createBrowser(nova) {
     const X = Math.round(x * z), Y = Math.round(y * z);
     pointers.set(wc, { x, y });
     wc.sendInputEvent({ type: 'mouseMove', x: X, y: Y });
+    // Held about as long as a person's click: canvas games and boards that read
+    // input once per frame miss a press and release sent in the same instant.
     for (let i = 1; i <= click; i++) {
+      if (i > 1) await sleep(40);
       wc.sendInputEvent({ type: 'mouseDown', x: X, y: Y, button, clickCount: i });
+      await sleep(70);
       wc.sendInputEvent({ type: 'mouseUp', x: X, y: Y, button, clickCount: i });
     }
     if (click) nova.cursor(v, 'ai-click', x, y);
@@ -110,12 +114,14 @@ function createBrowser(nova) {
     await sleep(300);
     wc.sendInputEvent({ type: 'mouseMove', ...P(from) });
     wc.sendInputEvent({ type: 'mouseDown', ...P(from), button: 'left', clickCount: 1 });
+    await sleep(70);
     for (let i = 1; i <= 12; i++) {
       const p = { x: from.x + (to.x - from.x) * i / 12, y: from.y + (to.y - from.y) * i / 12 };
       wc.sendInputEvent({ type: 'mouseMove', ...P(p), button: 'left', modifiers: ['leftButtonDown'] });
       nova.cursor(v, 'ai-move', p.x, p.y);
       await sleep(25);
     }
+    await sleep(40);
     wc.sendInputEvent({ type: 'mouseUp', ...P(to), button: 'left', clickCount: 1 });
     pointers.set(wc, { x: to.x, y: to.y });
   }
@@ -241,18 +247,26 @@ function createBrowser(nova) {
     const pt = pointerOf(v);
     return pt ? `Red + = your pointer, at x=${Math.round(pt.x)}, y=${Math.round(pt.y)} in page CSS pixels${where ? ' ' + where : ''}.` : 'Your pointer has not been placed in this tab yet.';
   };
+  // Page screenshots are scaled to CSS pixels, so a point read off the image is
+  // the point click_at and mouse_move take (not 125% or 150% larger on scaled
+  // displays). Pages wider than 1600 CSS px are shrunk, and the note says so.
   async function capturePage(v, rect) {
-    const img = rect ? await v.webContents.capturePage({ x: Math.max(0, Math.round(rect.x)), y: Math.max(0, Math.round(rect.y)),
-      width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) }) : await v.webContents.capturePage();
+    const z = v.webContents.getZoomFactor() || 1;
+    const img = rect ? await v.webContents.capturePage({ x: Math.max(0, Math.round(rect.x * z)), y: Math.max(0, Math.round(rect.y * z)),
+      width: Math.max(1, Math.round(rect.width * z)), height: Math.max(1, Math.round(rect.height * z)) }) : await v.webContents.capturePage();
     if (img.isEmpty()) throw fail('The page has not painted anything yet');
-    if (rect) return encode(img);
-    const p = pixels(img);
+    const cssW = Math.max(1, Math.round((rect ? rect.width : v.getBounds().width / z)));
+    const outW = Math.min(cssW, 1600);
+    const raw = nativeImage.createFromBuffer(img.toPNG()); // real pixels, whatever the display scale
+    const sized = raw.getSize().width === outW ? raw : raw.resize({ width: outW, quality: 'good' });
+    if (rect) return encode(sized);
+    const p = pixels(sized);
+    const s = outW / cssW; // CSS px → image px (1 unless the page is wider than 1600)
     const pt = pointerOf(v);
-    if (pt) {
-      const s = p.width / Math.max(1, v.getBounds().width) * (v.webContents.getZoomFactor() || 1); // CSS px → image px
-      drawCross(p, pt.x * s, pt.y * s, p.width / Math.max(1, v.getBounds().width));
-    }
-    return { ...encode(fromPixels(p)), note: pointerNote(v) };
+    if (pt) drawCross(p, pt.x * s, pt.y * s, 1);
+    const scaleNote = s < 1 ? ` This image is shrunk to ${Math.round(s * 100)}%: divide what you read off it by ${+s.toFixed(4)} to get page coordinates.`
+      : ' One image pixel is one page CSS pixel, the unit click_at and mouse_move use.';
+    return { ...encode(fromPixels(p)), note: pointerNote(v) + scaleNote };
   }
   // The whole Nova window as it is on screen: tabs, address bar, panels and page.
   async function captureWindow(ctx) {

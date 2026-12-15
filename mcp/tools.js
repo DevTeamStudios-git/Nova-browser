@@ -272,7 +272,7 @@ function defineTools(deps) {
     async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.captureWindow(t.ctx); const id = shots.put(img); return image(img, `Screenshot ${id}. ${img.note}`.trim()); });
   tool('get_screenshot', 'reading', 'read', 'Get screenshot', 'Returns an earlier screenshot from this session by id.', { id: z.string() },
     async ({ id }) => { const img = shots.get(id); if (!img) throw b.fail('No such screenshot (they are kept for 30 minutes)'); return image(img); });
-  tool('screenshot_page', 'reading', 'read', 'Screenshot of the page', 'Captures the visible part of the web page only. A red + marks your pointer; its coordinates are those click_at and mouse_move use.', { tab_id: tabId },
+  tool('screenshot_page', 'reading', 'read', 'Screenshot of the page', 'Captures the visible part of the web page only, at one image pixel per page CSS pixel, so points read off it work in click_at, mouse_move and drag_and_drop. A red + marks your pointer.', { tab_id: tabId },
     async ({ tab_id }) => { const t = await b.tab(tab_id); const img = await b.capturePage(b.view(t)); return image(img, `Screenshot ${shots.put(img)}. ${img.note}`); });
   tool('screenshot_element', 'reading', 'read', 'Screenshot of an element', 'Captures one element.', { tab_id: tabId, ref, selector },
     async args => {
@@ -287,7 +287,9 @@ function defineTools(deps) {
 
   // ── Mouse and keyboard ───────────────────────────────────────────────────
   const target = { tab_id: tabId, ref, selector };
-  const after = async (t, v, signal) => { await settle(t, signal, 700); return withDialog(v, { url: v.webContents.getURL(), title: v.webContents.getTitle() }); };
+  // What a point-based click or drag landed on, so the AI app can tell a miss.
+  const hitLabel = info => info ? `${info.tag}${info.label ? ` "${String(info.label).slice(0, 60)}"` : ''}` : 'nothing (outside the page)';
+  const after = async (t, v, signal, extra) => { await settle(t, signal, 700); return withDialog(v, { url: v.webContents.getURL(), title: v.webContents.getTitle(), ...extra }); };
   tool('click', 'input', 'interact', 'Click', 'Clicks an element. Asks the user first if it may buy, send, post or delete.', target,
     async (args, { signal }) => { const { t, v } = await clickRef(args); return after(t, v, signal); });
   tool('double_click', 'input', 'interact', 'Double-click', 'Double-clicks an element.', target,
@@ -296,10 +298,19 @@ function defineTools(deps) {
     async args => { await clickRef(args, { button: 'right' }); return text('Right-clicked'); });
   tool('hover', 'input', 'interact', 'Hover', 'Moves the pointer over an element.', target,
     async args => { const t = await b.tab(args.tab_id); const v = await b.front(t); const el = await b.page(v, 'locate', args); await b.pointer(v, el.x, el.y); return text(`Hovering ${el.ref}`); });
-  tool('drag_and_drop', 'input', 'interact', 'Drag and drop', 'Drags one element onto another.',
-    { tab_id: tabId, from_ref: z.string().optional(), from_selector: z.string().optional(), to_ref: z.string().optional(), to_selector: z.string().optional() },
-    async a => {
+  tool('drag_and_drop', 'input', 'interact', 'Drag and drop',
+    'Drags one element onto another, or from one point to another (page CSS pixels, for canvas boards and maps). Give either refs/selectors or from_x, from_y, to_x and to_y.',
+    { tab_id: tabId, from_ref: z.string().optional(), from_selector: z.string().optional(), to_ref: z.string().optional(), to_selector: z.string().optional(),
+      from_x: z.number().min(0).optional(), from_y: z.number().min(0).optional(), to_x: z.number().min(0).optional(), to_y: z.number().min(0).optional() },
+    async (a, { signal }) => {
       const t = await b.tab(a.tab_id); const v = await b.front(t);
+      const pts = [a.from_x, a.from_y, a.to_x, a.to_y];
+      if (pts.some(p => p != null)) {
+        if (pts.some(p => p == null)) throw b.fail('Give all four of from_x, from_y, to_x and to_y');
+        const hit = await b.page(v, 'atPoint', { x: a.from_x, y: a.from_y });
+        await b.drag(v, { x: a.from_x, y: a.from_y }, { x: a.to_x, y: a.to_y });
+        return after(t, v, signal, { dragged: `from ${a.from_x},${a.from_y} to ${a.to_x},${a.to_y}`, started_on: hitLabel(hit) });
+      }
       const from = await b.page(v, 'locate', { ref: a.from_ref, selector: a.from_selector });
       const to = await b.page(v, 'locate', { ref: a.to_ref, selector: a.to_selector, scroll: false });
       await b.drag(v, from, to);
@@ -313,14 +324,15 @@ function defineTools(deps) {
   tool('mouse_move', 'input', 'interact', 'Move mouse', 'Moves the pointer to page coordinates (CSS pixels from the top-left of the page).',
     { tab_id: tabId, x: z.number().min(0), y: z.number().min(0) },
     async a => { const t = await b.tab(a.tab_id); const v = await b.front(t); await b.pointer(v, a.x, a.y); return text('Moved'); });
-  tool('click_at', 'input', 'interact', 'Click at a point', 'Clicks page coordinates, for example inside a cross-origin frame seen on a screenshot.',
+  tool('click_at', 'input', 'interact', 'Click at a point',
+    'Clicks page coordinates (CSS pixels from the top-left of the visible page), for example inside a canvas or a cross-origin frame. For a canvas board or game, compute points from its rect in get_element, then check the result with screenshot_page (same coordinates). The result names what was under the point.',
     { tab_id: tabId, x: z.number().min(0), y: z.number().min(0), button: z.enum(['left', 'right']).default('left'), double: z.boolean().optional() },
     async (a, { signal }) => {
       const t = await b.tab(a.tab_id); const v = await b.front(t);
       const info = await b.page(v, 'atPoint', { x: a.x, y: a.y });
       if (a.button === 'left' && info) await riskyCheck(info, t, v.webContents.getURL(), 'Click');
       await b.pointer(v, a.x, a.y, { click: a.double ? 2 : 1, button: a.button });
-      return after(t, v, signal);
+      return after(t, v, signal, { clicked: hitLabel(info) });
     });
   tool('type_text', 'input', 'interact', 'Type text',
     'Types into a field (ref/selector, or the focused one). Never works in password, payment or one-time-code fields: use request_user_takeover for those.',

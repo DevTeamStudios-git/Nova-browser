@@ -14,6 +14,9 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'nova-mcp2-test-')
 const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-mcp2-downloads-'));
 app.setPath('downloads', downloads);
 app.commandLine.appendSwitch('disable-gpu');
+// A scaled display (125%), where screenshots once came back larger than the
+// page coordinates click_at uses.
+app.commandLine.appendSwitch('force-device-scale-factor', '1.25');
 const timer = setTimeout(() => { console.error('Phase 2 smoke test timed out'); app.exit(1); }, 150000);
 const delay = ms => new Promise(r => setTimeout(r, ms));
 async function until(predicate, what = 'browser state') {
@@ -53,6 +56,17 @@ const DIALOGS = `<!doctype html><title>Dialogs</title>
 <button onclick="document.title='prompt:'+prompt('Your name?','Ana')">Prompt</button>
 <button onclick="document.title='risky:'+confirm('Delete everything?')">Wipe</button>`;
 const LEAVE = `<!doctype html><title>Unsaved</title><input aria-label="Draft"><script>addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; });</script>`;
+// A canvas board that logs pointer events, like a chess game drawn on a canvas.
+const BOARD = `<!doctype html><title>Board</title><style>body{margin:0}#w{padding:137px 0 0 211px}canvas{width:448px;height:448px;display:block}</style>
+<div id="w"><canvas id="c" width="896" height="896"></canvas></div><script>
+const c = document.getElementById('c'), g = c.getContext('2d'); window.events = []; let down = 0;
+for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { g.fillStyle = (r + f) % 2 ? '#769656' : '#eeeed2'; g.fillRect(f * 112, r * 112, 112, 112); }
+const sq = e => { const b = c.getBoundingClientRect(); return 'abcdefgh'[Math.floor((e.clientX - b.left) / 56)] + (8 - Math.floor((e.clientY - b.top) / 56)); };
+for (const t of ['pointerdown', 'pointermove', 'pointerup']) c.addEventListener(t, e => {
+  if (t === 'pointerdown') down = performance.now();
+  if (t !== 'pointermove' || e.buttons) window.events.push({ t, sq: sq(e), held: t === 'pointerup' ? performance.now() - down : 0 });
+});
+</script>`;
 const PERM = `<!doctype html><title>Perm</title><button onclick="Notification.requestPermission().then(p => document.title = 'perm:' + p)">Notify me</button>`;
 
 app.whenReady().then(async () => {
@@ -73,6 +87,7 @@ app.whenReady().then(async () => {
     if (req.url === '/leave') return send(LEAVE);
     if (req.url === '/perm') return send(PERM);
     if (req.url.startsWith('/search')) return send('<!doctype html><title>Results</title>results');
+    if (req.url === '/board') return send(BOARD);
     if (req.url === '/notes.txt') return send('Line one\nLine two from a download', 'text/plain', { 'Content-Disposition': 'attachment; filename="notes.txt"' });
     if (req.url === '/doc.pdf') return send(pdf, 'application/pdf', { 'Content-Disposition': 'attachment; filename="doc.pdf"' });
     if (req.url === '/view.pdf') return send(pdf, 'application/pdf');
@@ -304,6 +319,26 @@ app.whenReady().then(async () => {
   const saved = json(await call('save_page', { format: 'mhtml' }));
   assert.match(fs.readFileSync(path.join(downloads, saved.saved), 'utf8'), /Form fixture/);
   console.log('PASS: wait_for_download, list/read/cancel downloads, read_pdf (download, viewer tab, web), open_document, print_to_pdf, save_page');
+
+  // Canvas boards: clicks held like a person's, screenshots in page CSS pixels, drag by coordinates.
+  await open(base + '/board', 'Board');
+  const rect = json(await call('get_element', { selector: 'canvas' })).rect;
+  const at = (sqName) => ({ x: rect.x + ('abcdefgh'.indexOf(sqName[0]) + 0.5) * 56, y: rect.y + (8 - Number(sqName[1]) + 0.5) * 56 });
+  const clicked = json(await call('click_at', at('e2')));
+  assert.equal(clicked.clicked, 'canvas');
+  let ev = await page('window.events.splice(0)');
+  assert.deepEqual(ev.filter(e => e.t !== 'pointermove').map(e => e.t + ' ' + e.sq), ['pointerdown e2', 'pointerup e2']);
+  assert.ok(ev.at(-1).held >= 50, 'click held ' + ev.at(-1).held + ' ms');
+  const shot = await call('screenshot_page');
+  const img = require('electron').nativeImage.createFromBuffer(Buffer.from(shot.content.find(c => c.type === 'image').data, 'base64'));
+  assert.ok(Math.abs(img.getSize().width - await page('innerWidth')) <= 1, 'screenshot width = page CSS width (rounding aside)');
+  assert.match(shot.text, /One image pixel is one page CSS pixel/);
+  const dragged = json(await call('drag_and_drop', { from_x: at('g1').x, from_y: at('g1').y, to_x: at('f3').x, to_y: at('f3').y }));
+  assert.equal(dragged.started_on, 'canvas');
+  ev = (await page('window.events.splice(0)')).filter(e => e.t !== 'pointermove');
+  assert.deepEqual(ev.map(e => e.t + ' ' + e.sq), ['pointerdown g1', 'pointerup f3']);
+  assert.ok((await call('drag_and_drop', { from_x: 1, from_y: 1 })).isError);
+  console.log('PASS: canvas board at 125% scale: click_at held and reported, screenshot_page in CSS pixels, drag_and_drop by coordinates');
 
   console.log('Phase 2 checks passed');
   clearTimeout(timer);

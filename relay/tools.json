@@ -1183,7 +1183,7 @@
  {
   "name": "screenshot_page",
   "title": "Screenshot of the page",
-  "description": "Captures the visible part of the web page only. A red + marks your pointer; its coordinates are those click_at and mouse_move use.",
+  "description": "Captures the visible part of the web page only, at one image pixel per page CSS pixel, so points read off it work in click_at, mouse_move and drag_and_drop. A red + marks your pointer.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1377,7 +1377,7 @@
  {
   "name": "drag_and_drop",
   "title": "Drag and drop",
-  "description": "Drags one element onto another.",
+  "description": "Drags one element onto another, or from one point to another (page CSS pixels, for canvas boards and maps). Give either refs/selectors or from_x, from_y, to_x and to_y.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1396,6 +1396,22 @@
     },
     "to_selector": {
      "type": "string"
+    },
+    "from_x": {
+     "type": "number",
+     "minimum": 0
+    },
+    "from_y": {
+     "type": "number",
+     "minimum": 0
+    },
+    "to_x": {
+     "type": "number",
+     "minimum": 0
+    },
+    "to_y": {
+     "type": "number",
+     "minimum": 0
     }
    },
    "$schema": "http://json-schema.org/draft-07/schema#"
@@ -1521,7 +1537,7 @@
  {
   "name": "click_at",
   "title": "Click at a point",
-  "description": "Clicks page coordinates, for example inside a cross-origin frame seen on a screenshot.",
+  "description": "Clicks page coordinates (CSS pixels from the top-left of the visible page), for example inside a canvas or a cross-origin frame. For a canvas board or game, compute points from its rect in get_element, then check the result with screenshot_page (same coordinates). The result names what was under the point.",
   "inputSchema": {
    "type": "object",
    "properties": {
