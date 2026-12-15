@@ -1980,6 +1980,7 @@ function startMcp() {
     notifyUI: (channel, data) => windowContexts.forEach(c => { if (!c.isPrivate && !c.mainWindow.isDestroyed()) c.mainWindow.webContents.send(channel, data); }),
   });
   if (mcp.settings.enabled) mcp.start();
+  mcp.startRelay();
 }
 // Settings → AI Assistant → AI apps. Only Nova's own (non-private) windows may change them.
 const mcpUi = (channel, fn) => ipcMain.handle(channel, async (e, arg) => {
@@ -1996,6 +1997,10 @@ mcpUi('mcp-remove-client', ({ id }) => { mcp.settings.removeClient(String(id)); 
 mcpUi('mcp-pause', () => { mcp.control.pause(); return mcp.status(); });
 mcpUi('mcp-resume', () => { mcp.control.resume(); return mcp.status(); });
 mcpUi('mcp-log', () => mcp.log.recent({ limit: 100 }));
+// AI apps on the web (the relay): on/off, the signed-in account's session from the UI, approved apps
+mcpUi('mcp-relay-enabled', ({ enabled }) => mcp.setRelayEnabled(!!enabled));
+mcpUi('mcp-relay-session', ({ session, event }) => mcp.relaySession(session && typeof session === 'object' ? session : null, String(event || '')));
+mcpUi('mcp-remove-app', ({ id }) => mcp.removeGrant(String(id)));
 
 ipcMain.on('permission-prompt-resize', (e, { height } = {}) => {
   const ctx = promptOwner(e.sender);

@@ -1424,6 +1424,8 @@ html.energy-saver *,html.energy-saver *::before,html.energy-saver *::after{anima
 .sp-mcp-json{white-space:pre}
 .sp-mcp-log{max-height:240px;overflow:auto;font:11px/1.5 ui-monospace,Consolas,monospace;color:var(--txt);background:var(--surf2);border-radius:6px;padding:8px;white-space:pre-wrap;user-select:text}
 .sp-mcp-new .sp-btn:last-child{align-self:flex-end}
+.sp-mcp-connector-label{margin:10px 0 4px}
+#sp-mcp-web .sp-mcp-code{margin-top:0}
 #agent-bar{display:none;align-items:center;gap:12px;height:36px;padding:0 12px;background:var(--acc-a);border-bottom:1px solid var(--acc-b);font-size:12px;color:var(--txt);flex-shrink:0}
 #agent-bar.show{display:flex;animation:nv-fade var(--d-med) var(--ease-out) both}
 .ag-pulse{width:8px;height:8px;border-radius:50%;background:var(--acc);flex-shrink:0}
@@ -2931,6 +2933,19 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
             <div id="sp-mcp-clients" class="sp-mcp-clients"></div>
             <div class="sp-mcp-addrow"><input id="sp-mcp-name" class="sp-select" maxlength="40" placeholder="Claude Code"/><button id="sp-mcp-add" class="sp-btn">Connect an app</button></div>
             <div id="sp-mcp-new" class="sp-mcp-new"></div>
+          </div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c1.8 1.7 2.6 3.7 2.6 6S9.8 12.3 8 14M8 2C6.2 3.7 5.4 5.7 5.4 8s.8 4.3 2.6 6"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Let AI apps on the web use Nova</div><div class="sp-row-desc">Claude on the web and on your phone reach this Nova through Nova's relay, with your Nova account. You approve each app here first. Pages pass through the relay and are never stored</div><div class="sp-mcp-url" id="sp-mcp-relay-state"></div></div>
+          <div class="sp-row-ctrl"><label class="sp-toggle"><input type="checkbox" id="sp-mcp-relay"/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label></div>
+        </div>
+        <div class="sp-row sp-mcp-apps" id="sp-mcp-web" hidden>
+          <div class="sp-row-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="11" height="8" rx="1.5"/><path d="M5.5 4.5V3h5v1.5"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Web apps</div><div class="sp-row-desc">Apps you approved in Nova. Remove one to cut it off at once</div>
+            <div id="sp-mcp-apps" class="sp-mcp-clients"></div>
+            <div class="sp-mcp-new-label sp-mcp-connector-label">In Claude, open Settings → Connectors → Add custom connector and use this address:</div>
+            <div class="sp-mcp-code"><code id="sp-mcp-connector"></code><button id="sp-mcp-connector-copy" class="sp-btn">Copy</button></div>
           </div>
         </div>
         <div class="sp-row">

@@ -106,7 +106,8 @@
   },
   "devDependencies": {
     "electron": "^45.7.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "ws": "^8.23.2"
   },
   "author": {
     "name": "Developpement Team Studios",

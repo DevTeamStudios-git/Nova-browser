@@ -1,0 +1,16 @@
+{
+  "name": "nova-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Public MCP endpoint that lets AI apps on the web use Nova on the user's computer",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}

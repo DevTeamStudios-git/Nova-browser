@@ -77,12 +77,44 @@
   });
   document.addEventListener('keydown', e => { if (shown && e.key === 'Escape' && bar?.querySelector('.ag-kbd')) bridge.mcp('mcp-pause'); }, true);
 
+  // ── Nova account → relay ──────────────────────────────────────────────────
+  // The relay links this Nova to the signed-in account (AI apps on the web).
+  const cloud = window.NovaCloud?.client;
+  cloud?.auth.onAuthStateChange((event, session) => {
+    const s = session?.access_token ? { token: session.access_token, userId: session.user?.id, email: session.user?.email } : null;
+    setTimeout(() => bridge.mcp('mcp-relay-session', { session: s, event }).catch(() => {}), 0);
+  });
+
   // ── Settings ──────────────────────────────────────────────────────────────
   const enabledEl = $('sp-mcp-enabled');
   if (!enabledEl) return;
   const urlEl = $('sp-mcp-url'), portEl = $('sp-mcp-port'), listEl = $('sp-mcp-clients'), newEl = $('sp-mcp-new');
   const nameEl = $('sp-mcp-name'), addEl = $('sp-mcp-add'), logEl = $('sp-mcp-log');
   const policyEls = [...document.querySelectorAll('[data-mcp-policy]')];
+  const relayEl = $('sp-mcp-relay'), relayStateEl = $('sp-mcp-relay-state'), webEl = $('sp-mcp-web'), appsEl = $('sp-mcp-apps');
+  const connectorEl = $('sp-mcp-connector'), connectorCopy = $('sp-mcp-connector-copy');
+  const RELAY_STATE = {
+    off: () => t('Off'),
+    signin: () => t('Sign in to your Nova account (Settings → Sync & Accounts) to use this'),
+    connecting: () => t('Connecting…'),
+    online: r => t('Connected as {email}', { email: r.email || r.account }),
+    error: r => r.error,
+  };
+  function renderRelay(r) {
+    if (!r || !relayEl) return;
+    relayEl.checked = r.enabled;
+    const state = r.enabled ? r.state : 'off';
+    relayStateEl.textContent = (RELAY_STATE[state] || RELAY_STATE.off)(r) + (state === 'connecting' && r.error ? ' · ' + r.error : '');
+    relayStateEl.classList.toggle('err', state === 'error' || state === 'signin');
+    webEl.hidden = !r.enabled;
+    connectorEl.textContent = r.connectorUrl;
+    appsEl.replaceChildren(...(r.apps.length ? r.apps.map(a => h('div', { class: 'sp-mcp-client' },
+      h('span', { class: 'sp-mcp-client-name', text: a.name }),
+      a.host ? h('code', { class: 'sp-mcp-client-key', text: a.host }) : null,
+      h('span', { class: 'sp-mcp-client-when', text: a.lastUsed ? t('Last used {when}', { when: new Date(a.lastUsed).toLocaleString() }) : t('Never used') }),
+      h('button', { class: 'sp-btn', text: t('Remove'), onclick: async () => { render(await bridge.mcp('mcp-remove-app', { id: a.id })); } }))) :
+      [h('div', { class: 'sp-mcp-empty', text: t('No app approved yet') })]));
+  }
 
   function render(s) {
     enabledEl.checked = s.enabled;
@@ -96,9 +128,15 @@
       h('span', { class: 'sp-mcp-client-when', text: c.lastUsed ? t('Last used {when}', { when: new Date(c.lastUsed).toLocaleString() }) : t('Never used') }),
       h('button', { class: 'sp-btn', text: t('Remove'), onclick: async () => { render(await bridge.mcp('mcp-remove-client', { id: c.id })); } }))) :
       [h('div', { class: 'sp-mcp-empty', text: t('No app connected yet') })]));
+    renderRelay(s.relay);
   }
   const refresh = () => bridge.mcp('mcp-status').then(render).catch(() => {});
   enabledEl.addEventListener('change', async () => render(await bridge.mcp('mcp-set-enabled', { enabled: enabledEl.checked })));
+  relayEl?.addEventListener('change', async () => render(await bridge.mcp('mcp-relay-enabled', { enabled: relayEl.checked })));
+  connectorCopy?.addEventListener('click', () => navigator.clipboard.writeText(connectorEl.textContent).then(() => {
+    connectorCopy.textContent = t('Copied'); setTimeout(() => { connectorCopy.textContent = t('Copy'); }, 1500);
+  }));
+  bridge.onMcpStatus?.(render);
   portEl.addEventListener('change', async () => {
     try { render(await bridge.mcp('mcp-set-port', { port: Number(portEl.value) })); }
     catch (e) { urlEl.textContent = t('Choose a port between 1025 and 65535'); urlEl.classList.add('err'); }

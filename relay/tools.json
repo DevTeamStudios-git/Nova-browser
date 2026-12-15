@@ -1,0 +1,1710 @@
+[
+ {
+  "name": "list_targets",
+  "title": "List targets",
+  "description": "Lists the browsers this connector can drive. Phase 1 has one: your local Nova.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "List targets",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "select_target",
+  "title": "Select target",
+  "description": "Selects which Nova to drive. Only \"local\" exists in this version.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "target"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Select target",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_status",
+  "title": "Get status",
+  "description": "Nova version, whether the user paused AI control, the current tab and your permissions.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get status",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_capabilities",
+  "title": "Get capabilities",
+  "description": "Tool groups available now and those coming later.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get capabilities",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "enable_toolset",
+  "title": "Enable toolset",
+  "description": "Turns on another tool group. In this version all available groups are already on.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "group": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "group"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Enable toolset",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "request_user_takeover",
+  "title": "Ask the user to take over",
+  "description": "Shows the user a request in Nova (for example to sign in, solve a check or enter a password) and waits until they click Done or Cancel.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "reason": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "What the user should do"
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "timeout": {
+     "type": "integer",
+     "minimum": 1000,
+     "maximum": 900000
+    }
+   },
+   "required": [
+    "reason"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Ask the user to take over",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "stop_all",
+  "title": "Stop all",
+  "description": "Cancels everything this app is waiting on and hides the AI cursor.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Stop all",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_action_log",
+  "title": "Get action log",
+  "description": "Your recent calls in this Nova, with typed text masked.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get action log",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "list_tabs",
+  "title": "List tabs",
+  "description": "Lists open tabs (private ones are never shown).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "List tabs",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "new_tab",
+  "title": "New tab",
+  "description": "Opens a tab and makes it current.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "url": {
+     "description": "http(s) address; empty for a New Tab page",
+     "type": "string"
+    },
+    "background": {
+     "type": "boolean"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "New tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "close_tab",
+  "title": "Close tab",
+  "description": "Closes a tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tab_id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Close tab",
+   "readOnlyHint": false,
+   "destructiveHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "select_tab",
+  "title": "Select tab",
+  "description": "Brings a tab to the front and makes it current.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tab_id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Select tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "duplicate_tab",
+  "title": "Duplicate tab",
+  "description": "Opens a copy of a tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Duplicate tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "reopen_closed_tab",
+  "title": "Reopen closed tab",
+  "description": "Reopens the most recently closed tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Reopen closed tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "move_tab",
+  "title": "Move tab",
+  "description": "Moves a tab to a position (0 = first).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    }
+   },
+   "required": [
+    "tab_id",
+    "index"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Move tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "pin_tab",
+  "title": "Pin tab",
+  "description": "Pins or unpins a tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "pinned": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Pin tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "mute_tab",
+  "title": "Mute tab",
+  "description": "Mutes or unmutes a tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "muted": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Mute tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "suspend_tab",
+  "title": "Suspend tab",
+  "description": "Puts a background tab to sleep to save memory.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tab_id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Suspend tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wake_tab",
+  "title": "Wake tab",
+  "description": "Wakes a suspended tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tab_id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wake tab",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "detach_tab",
+  "title": "Move tab to a new window",
+  "description": "Moves a tab into its own window.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tab_id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Move tab to a new window",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "navigate",
+  "title": "Navigate",
+  "description": "Opens an address in a tab and waits for it to load.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "url": {
+     "type": "string",
+     "description": "http(s) address"
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "wait": {
+     "description": "Wait for the load (default true)",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Navigate",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "go_back",
+  "title": "Go back",
+  "description": "Goes back in the tab history.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Go back",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "go_forward",
+  "title": "Go forward",
+  "description": "Goes forward in the tab history.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Go forward",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "reload",
+  "title": "Reload",
+  "description": "Reloads the page.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Reload",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "stop_loading",
+  "title": "Stop loading",
+  "description": "Stops loading the page.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Stop loading",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_load",
+  "title": "Wait for load",
+  "description": "Waits until the page has loaded.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "timeout": {
+     "description": "Milliseconds to wait (default 15000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 120000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for load",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_element",
+  "title": "Wait for element",
+  "description": "Waits until an element matching a CSS selector is visible.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "selector": {
+     "type": "string"
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "timeout": {
+     "description": "Milliseconds to wait (default 15000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 120000
+    }
+   },
+   "required": [
+    "selector"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for element",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_text",
+  "title": "Wait for text",
+  "description": "Waits until some text appears on the page.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "timeout": {
+     "description": "Milliseconds to wait (default 15000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 120000
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for text",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_url",
+  "title": "Wait for URL",
+  "description": "Waits until the address contains a string.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "contains": {
+     "type": "string",
+     "minLength": 1
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "timeout": {
+     "description": "Milliseconds to wait (default 15000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 120000
+    }
+   },
+   "required": [
+    "contains"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for URL",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "wait_for_network_idle",
+  "title": "Wait for network idle",
+  "description": "Waits until the page stops loading resources for a moment.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "idle_ms": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 10000
+    },
+    "timeout": {
+     "description": "Milliseconds to wait (default 15000)",
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 120000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Wait for network idle",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "snapshot",
+  "title": "Snapshot",
+  "description": "Lists interactive elements with refs (e0, e1…) for click, type_text and others. Reaches into shadow DOM and same-origin iframes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "all": {
+     "description": "Include elements outside the viewport",
+     "type": "boolean"
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 1000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Snapshot",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_text",
+  "title": "Get text",
+  "description": "Visible text of the page, an element (selector) or a frame (frame index from list_frames).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "frame": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "max_chars": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 200000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get text",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_markdown",
+  "title": "Get Markdown",
+  "description": "The page (or an element) as Markdown, with links and tables.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "max_chars": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 200000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get Markdown",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_html",
+  "title": "Get HTML",
+  "description": "HTML of the page or an element. Scripts and password values are removed.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "max_chars": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 500000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get HTML",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_links",
+  "title": "Get links",
+  "description": "Links on the page with their refs.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 2000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get links",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_images",
+  "title": "Get images",
+  "description": "Images with their address, alt text and size.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1000
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get images",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_forms",
+  "title": "Get forms",
+  "description": "Forms and their fields with refs. Password and payment values are hidden.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get forms",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_tables",
+  "title": "Get tables",
+  "description": "Tables as rows of cells.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get tables",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_metadata",
+  "title": "Get metadata",
+  "description": "Title, language, description, Open Graph tags and main headings.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get metadata",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_selection",
+  "title": "Get selection",
+  "description": "Text the user has selected on the page.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get selection",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_element",
+  "title": "Get element",
+  "description": "Details of one element: attributes, position and text.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get element",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "query_elements",
+  "title": "Query elements",
+  "description": "Elements matching a CSS selector, with refs.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "selector": {
+     "type": "string"
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 500
+    }
+   },
+   "required": [
+    "selector"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Query elements",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "list_frames",
+  "title": "List frames",
+  "description": "Frames of the page (index 0 is the page itself), including cross-origin ones.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "List frames",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "find_in_page",
+  "title": "Find in page",
+  "description": "Counts matches of some text and highlights them, like Ctrl+F.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Find in page",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "screenshot",
+  "title": "Screenshot of Nova",
+  "description": "Captures the Nova window as it is on screen (tabs, address bar, panels, page) and returns it with an id for get_screenshot. A red + marks your pointer.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Screenshot of Nova",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "get_screenshot",
+  "title": "Get screenshot",
+  "description": "Returns an earlier screenshot from this session by id.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Get screenshot",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "screenshot_page",
+  "title": "Screenshot of the page",
+  "description": "Captures the visible part of the web page only. A red + marks your pointer; its coordinates are those click_at and mouse_move use.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Screenshot of the page",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "screenshot_element",
+  "title": "Screenshot of an element",
+  "description": "Captures one element.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Screenshot of an element",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "screenshot_full_page",
+  "title": "Screenshot of the full page",
+  "description": "Captures the whole page, beyond the visible part (up to 16000 px tall).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Screenshot of the full page",
+   "readOnlyHint": true
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "click",
+  "title": "Click",
+  "description": "Clicks an element. Asks the user first if it may buy, send, post or delete.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Click",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "double_click",
+  "title": "Double-click",
+  "description": "Double-clicks an element.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Double-click",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "right_click",
+  "title": "Right-click",
+  "description": "Right-clicks an element.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Right-click",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "hover",
+  "title": "Hover",
+  "description": "Moves the pointer over an element.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Hover",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "drag_and_drop",
+  "title": "Drag and drop",
+  "description": "Drags one element onto another.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "from_ref": {
+     "type": "string"
+    },
+    "from_selector": {
+     "type": "string"
+    },
+    "to_ref": {
+     "type": "string"
+    },
+    "to_selector": {
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Drag and drop",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "scroll",
+  "title": "Scroll",
+  "description": "Scrolls the page, or an element if a ref is given.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "direction": {
+     "default": "down",
+     "type": "string",
+     "enum": [
+      "up",
+      "down",
+      "left",
+      "right"
+     ]
+    },
+    "amount": {
+     "description": "Pixels (default 80% of the view)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100000
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Scroll",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "scroll_to",
+  "title": "Scroll to element",
+  "description": "Scrolls an element into view.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Scroll to element",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "mouse_move",
+  "title": "Move mouse",
+  "description": "Moves the pointer to page coordinates (CSS pixels from the top-left of the page).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "x",
+    "y"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Move mouse",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "click_at",
+  "title": "Click at a point",
+  "description": "Clicks page coordinates, for example inside a cross-origin frame seen on a screenshot.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0
+    },
+    "button": {
+     "default": "left",
+     "type": "string",
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "double": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "x",
+    "y"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Click at a point",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "type_text",
+  "title": "Type text",
+  "description": "Types into a field (ref/selector, or the focused one). Never works in password, payment or one-time-code fields: use request_user_takeover for those.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 10000
+    },
+    "clear": {
+     "default": true,
+     "description": "Replace what is in the field",
+     "type": "boolean"
+    },
+    "submit": {
+     "default": false,
+     "description": "Press Enter afterwards",
+     "type": "boolean"
+    },
+    "method": {
+     "default": "insert",
+     "description": "keys sends one key event per character",
+     "type": "string",
+     "enum": [
+      "insert",
+      "keys"
+     ]
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Type text",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "press_key",
+  "title": "Press key",
+  "description": "Presses one key (Enter, Tab, Escape, ArrowDown, PageDown, F5…). Enter in a form asks the user first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "key": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Press key",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "key_combo",
+  "title": "Key combination",
+  "description": "Presses keys together, such as Control+A or Shift+Tab.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "keys": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "keys"
+   ],
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Key combination",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "focus_element",
+  "title": "Focus element",
+  "description": "Moves keyboard focus to an element.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tab_id": {
+     "description": "Tab id from list_tabs, such as \"1.3\". Defaults to the current tab.",
+     "type": "string"
+    },
+    "ref": {
+     "description": "Element ref from the latest snapshot or query_elements, such as \"e12\"",
+     "type": "string"
+    },
+    "selector": {
+     "description": "CSS selector, used when no ref is given",
+     "type": "string"
+    }
+   },
+   "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "annotations": {
+   "title": "Focus element",
+   "readOnlyHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ }
+]

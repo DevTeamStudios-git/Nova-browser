@@ -75,7 +75,48 @@ function createSettings(file) {
       const now = Date.now();
       if (!client.lastUsed || now - client.lastUsed > 60000) { client.lastUsed = now; save(); }
     },
+
+    // ── Relay (AI apps on the web) ──────────────────────────────────────────
+    // deviceKey: issued by the relay when this Nova first linked with the
+    // signed-in account; grants: AI apps the user approved here, each with the
+    // relay's signed proof of that approval.
+    get relayEnabled() { return !!relay().enabled; },
+    setRelayEnabled(on) { data.relay = { ...relay(), enabled: !!on }; save(); },
+    get deviceId() {
+      const r = relay();
+      if (!r.deviceId) { data.relay = { ...r, deviceId: crypto.randomUUID() }; save(); }
+      return data.relay.deviceId;
+    },
+    relayLink() { const r = relay(); return { deviceKey: r.deviceKey || '', userId: r.userId || '', email: r.email || '' }; },
+    setRelayLink({ deviceKey, userId, email }) {
+      const r = relay();
+      // Another account: the apps approved for the previous one no longer apply.
+      const grants = r.userId && userId && r.userId !== userId ? [] : r.grants;
+      data.relay = { ...r, deviceKey: String(deviceKey || ''), userId: String(userId || ''), email: String(email || '').slice(0, 200), grants }; save();
+    },
+    clearRelayLink({ keepGrants = false } = {}) {
+      const r = relay();
+      data.relay = { ...r, deviceKey: '', ...(keepGrants ? {} : { userId: '', email: '', grants: [] }) }; save();
+    },
+    grants() { return relay().grants.map(g => ({ id: g.id, name: g.name, host: g.host, approved: g.approved, lastUsed: g.lastUsed || null })); },
+    grantProofs() { return relay().grants.map(g => ({ id: g.id, proof: g.proof })); },
+    grant(id) { return relay().grants.find(g => g.id === id) || null; },
+    addGrant({ id, name, host, proof }) {
+      if (!/^g_[\w-]{4,40}$/.test(String(id)) || typeof proof !== 'string') return;
+      const r = relay();
+      const g = { id, name: String(name || 'AI app').slice(0, 40), host: String(host || '').slice(0, 120), proof, approved: Date.now(), lastUsed: null };
+      data.relay = { ...r, grants: [...r.grants.filter(x => x.id !== id), g] }; save();
+    },
+    removeGrant(id) { const r = relay(); data.relay = { ...r, grants: r.grants.filter(g => g.id !== id) }; save(); },
+    touchGrant(id) {
+      const g = relay().grants.find(x => x.id === id);
+      if (g && (!g.lastUsed || Date.now() - g.lastUsed > 60000)) { g.lastUsed = Date.now(); save(); }
+    },
   };
+  function relay() {
+    const r = data.relay && typeof data.relay === 'object' ? data.relay : {};
+    return { ...r, grants: Array.isArray(r.grants) ? r.grants : [] };
+  }
 }
 const publicClient = c => ({ id: c.id, name: c.name, hint: c.hint || '', created: c.created, lastUsed: c.lastUsed });
 

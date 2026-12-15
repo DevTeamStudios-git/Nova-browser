@@ -9,6 +9,7 @@ const T = {
   upload: ['Upload files or grant site permissions', 'Envoyer des fichiers ou accorder des autorisations', 'Subir archivos o conceder permisos', 'Dateien hochladen oder Berechtigungen erteilen', 'ファイルのアップロードやサイトへの許可', 'Carregar ficheiros ou conceder permissões'],
   private: ['Read cookies, site storage or history', 'Lire les cookies, le stockage des sites ou l’historique', 'Leer cookies, almacenamiento o historial', 'Cookies, Website-Speicher oder Verlauf lesen', 'Cookie、サイトのデータ、履歴の読み取り', 'Ler cookies, armazenamento ou histórico'],
   scripts: ['Run a script or change settings', 'Exécuter un script ou modifier les paramètres', 'Ejecutar un script o cambiar la configuración', 'Ein Skript ausführen oder Einstellungen ändern', 'スクリプトの実行や設定の変更', 'Executar um script ou alterar definições'],
+  pair: ['Use Nova on this computer from the web, through your Nova account', 'Utiliser Nova sur cet ordinateur depuis le web, via votre compte Nova', 'Usar Nova en este ordenador desde la web, con tu cuenta de Nova', 'Nova auf diesem Computer über das Web nutzen, mit Ihrem Nova-Konto', 'Nova アカウント経由で、ウェブからこのコンピューターの Nova を使用', 'Usar o Nova neste computador a partir da web, através da sua conta Nova'],
   allow: ['Allow', 'Autoriser', 'Permitir', 'Erlauben', '許可', 'Permitir'],
   block: ['Block', 'Bloquer', 'Bloquear', 'Blockieren', 'ブロック', 'Bloquear'],
   done: ['Done', 'Terminé', 'Listo', 'Fertig', '完了', 'Concluído'],
@@ -35,4 +36,13 @@ function takeoverText({ reason, lang }) {
            allow: T.done[i], block: T.cancel[i], close: T.close[i] };
 }
 
-module.exports = { askText, takeoverText };
+// "{app} wants to · use Nova on this computer from the web · claude.ai · account"
+function pairText({ host, email, lang }) {
+  const i = Math.max(0, LANGS.indexOf(lang));
+  const items = [{ id: 'external', label: T.pair[i] }];
+  const detail = [host, email].filter(Boolean).join(' · ');
+  if (detail) items.push({ id: 'detail', label: detail.slice(0, 160) });
+  return { lang: LANGS[i], ...split('wants', i), items, allow: T.allow[i], block: T.block[i], close: T.close[i] };
+}
+
+module.exports = { askText, takeoverText, pairText };
