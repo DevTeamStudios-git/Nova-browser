@@ -2174,7 +2174,7 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
     <div class="wsrow"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1L1 4v1h12V4L7 1z"/><rect x="2.5" y="5" width="2" height="5.5"/><rect x="6" y="5" width="2" height="5.5"/><rect x="9.5" y="5" width="2" height="5.5"/><line x1="1" y1="10.5" x2="13" y2="10.5" stroke-linecap="round"/></svg><span>School</span><span class="wsbg2">2</span></div>
     <div class="wsrow"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="2" width="12" height="8" rx="2"/><path d="M4.5 12.5h5M7 10v2.5" stroke-linecap="round"/></svg><span>Gaming</span><span class="wsbg2">3</span></div>
     <div class="wsrow"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1 7L7 1l6 6v6H9v-4H5v4H1z" stroke-linejoin="round"/></svg><span>Personal</span><span class="wsbg2">7</span></div>
-    <div class="sbfoot">Nova Browser v1.0.0</div>
+    <div class="sbfoot">Nova Browser v__NOVA_VERSION__</div>
   </div></div>
   <div id="page">
 
@@ -3006,7 +3006,7 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
         </div>
       </div>
       <div style="margin-top:24px;padding:12px 16px;background:var(--surf);border:1px solid var(--bdr);border-radius:10px;font-size:11px;color:var(--txtm);line-height:1.7">
-        Nova Browser v1.0.0 · Electron · Chromium<br>
+        Nova Browser v__NOVA_VERSION__ · Electron · Chromium<br>
         Made by the Nova team
       </div>
     </div>
@@ -3385,7 +3385,7 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
   <span class="ssec">● Secure</span>
   <span id="surl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40%">nova://newtab</span>
   <span id="zoomlbl"></span><span id="rdrlbl">Reader Mode</span>
-  <span id="stabs" style="margin-left:auto">Nova v1.0.0</span>
+  <span id="stabs" style="margin-left:auto">Nova v__NOVA_VERSION__</span>
 </div>
 
 
@@ -3773,6 +3773,9 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
 <script src="nova-cloud.js"></script>
 <script>
 'use strict';
+// Shown in the status bar / sidebar footer / About; substituted by ui-server.js
+// from package.json and refreshed from onInit (appVersion).
+let NOVA_CURRENT_VERSION = '__NOVA_VERSION__';
 // Monochrome UI icons (no emoji) — same stroke style as the toolbar icons
 const NI_PATHS={"camera":"<path d=\"M2.5 5.5h2.2l1.2-1.8h4.2l1.2 1.8h2.2v7h-11z\"/><circle cx=\"8\" cy=\"9\" r=\"2.3\"/>","mic":"<rect x=\"6\" y=\"2\" width=\"4\" height=\"7.5\" rx=\"2\"/><path d=\"M3.8 8a4.2 4.2 0 0 0 8.4 0M8 12.2V14\"/>","location":"<path d=\"M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14z\"/><circle cx=\"8\" cy=\"6.5\" r=\"1.6\"/>","bell":"<path d=\"M4 11V7a4 4 0 0 1 8 0v4l1 1H3zM6.5 13.5a1.5 1.5 0 0 0 3 0\"/>","music":"<path d=\"M6 12V3.5l7-1.5V10.5\"/><circle cx=\"4.5\" cy=\"12\" r=\"1.5\"/><circle cx=\"11.5\" cy=\"10.5\" r=\"1.5\"/>","clipboard":"<rect x=\"3.5\" y=\"3\" width=\"9\" height=\"11\" rx=\"1.5\"/><rect x=\"6\" y=\"1.8\" width=\"4\" height=\"2.4\" rx=\".8\"/>","lock":"<rect x=\"3.5\" y=\"7\" width=\"9\" height=\"7\" rx=\"1.5\"/><path d=\"M5.5 7V5a2.5 2.5 0 0 1 5 0v2\"/>","video":"<rect x=\"2\" y=\"4.5\" width=\"8.5\" height=\"7\" rx=\"1.5\"/><path d=\"M10.5 7l3.5-2v6l-3.5-2\"/>","fullscreen":"<path d=\"M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10\"/>","bolt":"<path d=\"M9 1.8L3.5 9h4L7 14.2 12.5 7h-4z\"/>","image":"<rect x=\"2\" y=\"3\" width=\"12\" height=\"10\" rx=\"1.5\"/><circle cx=\"5.8\" cy=\"6.3\" r=\"1.2\"/><path d=\"M2.5 12l3.8-3.8 2.7 2.7 1.8-1.8L13.5 12\"/>","window":"<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\" rx=\"1.5\"/><line x1=\"2\" y1=\"5.5\" x2=\"14\" y2=\"5.5\"/>","block":"<circle cx=\"8\" cy=\"8\" r=\"5.8\"/><line x1=\"3.9\" y1=\"3.9\" x2=\"12.1\" y2=\"12.1\"/>","sound":"<path d=\"M2.5 6h2.2L8 3.2v9.6L4.7 10H2.5z\"/><path d=\"M10.5 5.5c1 1 1 4 0 5M12.3 4c1.8 1.8 1.8 6.2 0 8\"/>","cookie":"<path d=\"M13.8 8.6A5.8 5.8 0 1 1 7.4 2.2a2 2 0 0 0 2.4 2.4 2 2 0 0 0 2.4 2.4 1.8 1.8 0 0 0 1.6 1.6z\"/><circle cx=\"6\" cy=\"7\" r=\".6\" fill=\"currentColor\"/><circle cx=\"9\" cy=\"10.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"5.8\" cy=\"10.5\" r=\".6\" fill=\"currentColor\"/>","key":"<circle cx=\"5\" cy=\"8\" r=\"2.8\"/><path d=\"M7.8 8H14M11.5 8v2.3M13.5 8v1.6\"/>","eye":"<path d=\"M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z\"/><circle cx=\"8\" cy=\"8\" r=\"2\"/>","globe":"<circle cx=\"8\" cy=\"8\" r=\"6\"/><ellipse cx=\"8\" cy=\"8\" rx=\"2.6\" ry=\"6\"/><line x1=\"2\" y1=\"8\" x2=\"14\" y2=\"8\"/>","file":"<path d=\"M4 1.8h5l3 3v9.4H4z\"/><path d=\"M9 1.8v3h3\"/>","download":"<path d=\"M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10\"/>","ok":"<circle cx=\"8\" cy=\"8\" r=\"5.8\"/><path d=\"M5.3 8.2l1.9 1.9 3.6-3.8\"/>","fail":"<circle cx=\"8\" cy=\"8\" r=\"5.8\"/><path d=\"M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4\"/>","update":"<circle cx=\"8\" cy=\"8\" r=\"5.8\"/><path d=\"M8 11V5M5.5 7.5L8 5l2.5 2.5\"/>","sparkle":"<path d=\"M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z\"/>","shuffle":"<path d=\"M2 4.5h2.5c3 0 4 7 7 7H14M12 9.5l2 2-2 2M2 11.5h2.5c1.2 0 2-1 2.6-2.2M9.3 6.6C10 5.4 10.8 4.5 12 4.5H14M12 2.5l2 2-2 2\"/>","trash":"<path d=\"M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9\"/>","chat":"<path d=\"M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z\"/>","flame":"<path d=\"M8 14c2.5 0 4.2-1.7 4.2-4.2C12.2 6.5 8.8 5 9 1.8 6.5 3.2 5.5 5.5 6 7.5 5 7 4.6 6 4.6 6 3.9 7 3.8 8.6 3.8 9.8 3.8 12.3 5.5 14 8 14z\"/>","star":"<path d=\"M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3 4.3 13.3l.8-4.1L2 6.3l4.2-.5z\"/>","wrench":"<path d=\"M10.5 2.2a3.2 3.2 0 0 0-3.9 4.2L2.2 10.8a1.4 1.4 0 0 0 2 2l4.4-4.4a3.2 3.2 0 0 0 4.2-3.9l-2 2-1.8-.3-.3-1.8z\"/>","tab":"<rect x=\"2\" y=\"4\" width=\"12\" height=\"9.5\" rx=\"1.5\"/><path d=\"M2 6.5h5V4\"/>","gear":"<circle cx=\"8\" cy=\"8\" r=\"2.2\"/><path d=\"M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3\"/>","code":"<path d=\"M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5\"/>","book":"<path d=\"M8 3.5C6.5 2.5 4 2.3 2 2.8v9.5c2-.5 4.5-.3 6 .7 1.5-1 4-1.2 6-.7V2.8c-2-.5-4.5-.3-6 .7zM8 3.5V13\"/>","box":"<path d=\"M2.5 5L8 2.2 13.5 5v6L8 13.8 2.5 11z\"/><path d=\"M2.5 5L8 7.8 13.5 5M8 7.8v6\"/>","x":"<path d=\"M4 4l8 8M12 4l-8 8\"/>","sun":"<circle cx=\"8\" cy=\"8\" r=\"2.8\"/><path d=\"M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1\"/>","moon":"<path d=\"M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z\"/>","cloud":"<path d=\"M4.5 12.5h7a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.1 8 2.3 2.3 0 0 0 4.5 12.5z\"/>","partly":"<path d=\"M5 3v1M2 6h1M2.9 3.9l.7.7M7.6 4.6a2.4 2.4 0 0 0-3.9 2.3\"/><path d=\"M5.5 13h6a2.5 2.5 0 0 0 .3-5A3.5 3.5 0 0 0 5 8.8 2.1 2.1 0 0 0 5.5 13z\"/>","rain":"<path d=\"M4.5 9.5h7a2.6 2.6 0 0 0 .3-5.2A3.8 3.8 0 0 0 4.1 5.3 2.1 2.1 0 0 0 4.5 9.5z\"/><path d=\"M5.5 11.5l-.7 1.5M8.3 11.5l-.7 1.5M11 11.5l-.7 1.5\"/>","storm":"<path d=\"M4.5 9.5h7a2.6 2.6 0 0 0 .3-5.2A3.8 3.8 0 0 0 4.1 5.3 2.1 2.1 0 0 0 4.5 9.5z\"/><path d=\"M8.5 10l-1.5 2.2h2l-1.3 2\"/>","snow":"<path d=\"M8 2v12M2.8 5l10.4 6M2.8 11l10.4-6\"/>","fog":"<path d=\"M2.5 6h11M2.5 9h11M4 12h8\"/>"};
 const niSvg=(n,sz=16)=>'<svg width="'+sz+'" height="'+sz+'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">'+(NI_PATHS[n]||NI_PATHS.globe)+'</svg>';
@@ -4343,7 +4346,7 @@ function renderTabs(){
   }
   _tabsRenderedOnce=true;
   window.dispatchEvent(new Event('nova-tabs-changed'));
-  const _st=document.getElementById('stabs');if(_st)_st.textContent=`${tabs.length} tab${tabs.length!==1?'s':''} · Nova v1.0.0`;
+  const _st=document.getElementById('stabs');if(_st)_st.textContent=`${tabs.length} tab${tabs.length!==1?'s':''} · Nova v${NOVA_CURRENT_VERSION}`;
 }
 
 // ── Tab search ────────────────────────────────────────────────────────────────
@@ -6705,8 +6708,7 @@ if (memorySaverOn) {
 // ════════════════════════════════════════════════════════════════════════════
 // AUTO-UPDATER  — checks Updater.json on every launch
 // ════════════════════════════════════════════════════════════════════════════
-let NOVA_CURRENT_VERSION = '1.1.0'; // overwritten by onInit with package.json version — must not be const
-const UPDATER_URL = 'https://raw.githubusercontent.com/Gabrieldevgit/Nova-browser/main/Updater.json';
+const UPDATER_URL = 'https://raw.githubusercontent.com/DevTeamStudios-git/Nova-browser/main/Updater.json';
 
 var _updateInfo = null;
 
@@ -6747,7 +6749,7 @@ function _showUpdateDialog(){
 }
 
 document.getElementById('upd-download-btn')?.addEventListener('click',()=>{
-  const url = _updateInfo?.downloadUrl || 'https://github.com/DeveloppementTeamStudios/nova-browser/releases';
+  const url = _updateInfo?.downloadUrl || 'https://github.com/DevTeamStudios-git/Nova-browser/releases/latest';
   navTo(url);
   document.getElementById('update-dialog')?.classList.remove('show'); bridge?.overlayHide();
 });
@@ -7270,7 +7272,7 @@ document.addEventListener('keydown', e => {
 
   // ── F keys ────────────────────────────────────────────────────────────────
   // F11 is handled by the FULLSCREEN block (handling it here too toggled it twice)
-  if(key==='F1')  { e.preventDefault(); navTo('https://github.com/Gabrieldevgit/Nova-browser'); return; }
+  if(key==='F1')  { e.preventDefault(); navTo('https://github.com/DevTeamStudios-git/Nova-browser'); return; }
   if(key==='F2')   { /* future: rename tab */ return; }
 }, true); // capture phase so Electron doesn't eat the events
 
@@ -9342,7 +9344,7 @@ if(!bridge){ addTab('nova://newtab'); }
 requestAnimationFrame(()=>updateAcctUI());
 // Measure chrome after layout settles
 requestAnimationFrame(()=>requestAnimationFrame(sendChromeHeight));
-console.log('[Nova] v1.0.0 ready');
+console.log('[Nova] v' + NOVA_CURRENT_VERSION + ' ready');
 
 // ════════════════════════════════════════════════════════════════════════════
 // PASSWORD MANAGER — UI side. Never holds the vault key; passwords are only

@@ -1,7 +1,7 @@
 {
-  "version": "1.3.1",
-  "notes": "Nova Browser 1.3.1\n• Fixed: pages that redirect to Google sign-in (YouTube, Gmail…) reloading endlessly\n• Fixed: Google sign-in saying \"This browser or app may not be secure\"\n• Fixed: weather widget showing code instead of an icon",
+  "version": "1.4.1",
+  "notes": "Nova Browser 1.4.1\n• New: Nova Shield — native adblocker built into Nova (no extension needed)\n• Blocks ad, tracker and annoyance requests with safe surrogates\n• Hides visual ads on YouTube, Google Search, Reddit, X/Twitter, Amazon, Twitch and more\n• Removes YouTube in-player ads and adds an element picker\n• Off / Standard / Aggressive site modes, custom rules and EasyList / EasyPrivacy / Annoyances / uBlock lists with automatic updates",
   "downloadUrl": "https://github.com/DevTeamStudios-git/Nova-browser/releases/latest",
   "minVersion": "0.5.0",
-  "releaseDate": "2026-12-11"
+  "releaseDate": "2026-12-16"
 }

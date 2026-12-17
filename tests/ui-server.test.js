@@ -10,7 +10,12 @@ test('UI server provides a loopback origin and serves only public UI assets', as
     assert.match(ui.origin, /^http:\/\/localhost:\d+$/);
     const page = await fetch(ui.origin + '/index.html');
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Nova Browser/);
+    const html = await page.text();
+    assert.match(html, /Nova Browser/);
+    const version = require('../package.json').version;
+    assert.ok(html.includes(`Nova v${version}`), 'UI version should match package.json');
+    assert.equal(html.includes('__NOVA_VERSION__'), false, 'version placeholder must be substituted');
+    assert.equal(html.includes('v1.0.0'), false, 'no stale hardcoded UI version');
     assert.equal((await fetch(ui.origin + '/i18n.js')).status, 200);
     for (const file of ['main.js','preload.js','package.json','../main.js','storage-migration.html']) {
       assert.equal((await fetch(ui.origin + '/' + file)).status, 404);

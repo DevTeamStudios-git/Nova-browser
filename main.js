@@ -3,7 +3,7 @@
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1';
 
 const { app, BrowserWindow, ipcMain, session, WebContentsView, Menu, shell, dialog, net, safeStorage, protocol: _protocol } = require('electron');
-const APP_VERSION = (() => { try { return require('./package.json').version; } catch(e) { return '1.1.0'; } })();
+const APP_VERSION = (() => { try { return require('./package.json').version; } catch(e) { return '1.4.1'; } })();
 const path  = require('path');
 const fs    = require('fs');
 const { requestAI } = require('./ai-request');

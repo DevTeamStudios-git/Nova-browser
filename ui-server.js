@@ -4,6 +4,10 @@ const path = require('node:path');
 
 // Serve only public UI assets, never application code, profiles or credentials.
 async function startUIServer(root, port = 47531) {
+  // The UI shows the packaged version; substitute it from package.json when
+  // serving index.html so package.json stays the single source of truth.
+  let appVersion = '';
+  try { appVersion = String(JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version || ''); } catch {}
   const assets = new Map([
     ['/', ['index.html', 'text/html; charset=utf-8']],
     ['/index.html', ['index.html', 'text/html; charset=utf-8']],
@@ -45,7 +49,10 @@ async function startUIServer(root, port = 47531) {
     try { asset ||= pdfjsAsset(pathname); } catch { asset = null; }
     if (!asset) { response.writeHead(404).end(); return; }
     try {
-      const data = await fs.readFile(path.join(root, asset[0]));
+      let data = await fs.readFile(path.join(root, asset[0]));
+      if (asset[0] === 'index.html' && appVersion) {
+        data = Buffer.from(data.toString('utf8').split('__NOVA_VERSION__').join(appVersion), 'utf8');
+      }
       response.writeHead(200, {
         'Content-Type': asset[1], 'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
