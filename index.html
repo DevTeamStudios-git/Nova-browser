@@ -1454,6 +1454,46 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
 #ai-agent-toggle{display:none}
 #ai-agent-toggle.available{display:inline-flex}
 #ai-toolbar #ai-agent-toggle.on{background:var(--acc-a);color:var(--acc)}
+
+/* ══ Nova Shield — native adblocker ══════════════════════════════════════════ */
+#privpanel{width:320px;right:300px}
+.sh-badge{font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:rgba(16,185,129,.14);color:#10b981;margin-left:auto;letter-spacing:0}
+.sh-badge.off{background:rgba(239,68,68,.12);color:#ef4444}
+.sh-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;font-size:12px;color:var(--txtd)}
+.sh-site-host{font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;font-size:12px}
+.sh-site-state{font-size:11px;color:var(--txtm);flex-shrink:0}
+.sh-field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0 8px;font-size:12px;color:var(--txtd)}
+.sh-field select{min-width:140px}
+.sh-stats{display:flex;gap:8px;margin:6px 0 10px}
+.sh-stat{flex:1;min-width:0;padding:8px 10px;border-radius:10px;background:rgba(var(--ink-rgb),.04);border:1px solid var(--bdr)}
+.sh-stat-lbl{font-size:10px;color:var(--txtm);margin-bottom:3px}
+.sh-stat-vals{font-size:11px;color:var(--txtd);line-height:1.45;font-variant-numeric:tabular-nums}
+.sh-stat-vals strong{color:var(--txt);font-weight:600}
+.sh-actions{display:flex;gap:8px;margin:10px 0 4px}
+.sh-actions .sp-btn{flex:1;text-align:center;font-size:11px;padding:6px 8px}
+.sh-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.sh-status{font-size:11px;color:var(--txtm);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#privpanel .srow2{margin-top:8px}
+.sp-ab-block{padding:4px 16px 14px;border-top:1px solid rgba(var(--ink-rgb),.04)}
+.sp-ab-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.sp-ab-list-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;background:rgba(var(--ink-rgb),.035);border:1px solid transparent}
+.sp-ab-list-info{flex:1;min-width:0}
+.sp-ab-list-name{font-size:12px;font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-ab-list-meta{font-size:10px;color:var(--txtm);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-ab-list-row .sp-btn{font-size:10px;padding:3px 8px}
+.sp-ab-list-row .sp-toggle{width:32px;height:18px}
+.sp-ab-list-row .sp-toggle-thumb{width:12px;height:12px}
+.sp-ab-list-row .sp-toggle input:checked~.sp-toggle-thumb{transform:translateX(14px)}
+.sp-ab-addrow{display:flex;gap:8px;margin-top:12px;align-items:center}
+.sp-ab-addrow .sp-input{flex:1;min-width:0;width:auto}
+.sp-ab-edit{padding:10px 16px 12px;border-top:1px solid rgba(var(--ink-rgb),.04)}
+.sp-ab-text{width:100%;min-height:110px;resize:vertical;box-sizing:border-box;font:12px/1.5 ui-monospace,Consolas,monospace;background:var(--surf2);border:1px solid var(--bdr);border-radius:8px;padding:8px 10px;color:var(--txt);outline:none;transition:border-color .15s;-webkit-user-select:text;user-select:text}
+.sp-ab-text:focus{border-color:var(--acc)}
+.sp-ab-text.bad{border-color:rgba(239,68,68,.55)}
+.sp-ab-err{font-size:11px;color:#ef4444;min-height:16px;margin-top:5px;white-space:pre-wrap;line-height:1.45;-webkit-user-select:text;user-select:text}
+.sp-ab-err.ok{color:#10b981}
+.sp-ab-msg{font-size:11px;color:var(--txtm);margin-top:8px;min-height:15px;white-space:pre-wrap}
+.sp-ab-msg.err{color:#ef4444}
 </style>
 </head>
 <body><div id="app"><div id="chrome">
@@ -1693,13 +1733,50 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
   </div>
 </div>
 
-<!-- PRIVACY PANEL -->
+<!-- NOVA SHIELD / PRIVACY PANEL -->
 <div class="panel" id="privpanel">
-  <div class="ptitle"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1L1 3.5V7c0 3 2.2 5.4 6 6 3.8-.6 6-3 6-6V3.5z"/><path d="M4.5 7l2 2L9.5 5" stroke-linecap="round" stroke-linejoin="round"/></svg> Privacy Dashboard <span class="pbadge">PROTECTED</span></div>
+  <div class="ptitle">
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1L1 3.5V7c0 3 2.2 5.4 6 6 3.8-.6 6-3 6-6V3.5z"/><path d="M4.5 7l2 2L9.5 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Nova Shield
+    <span class="sh-badge" id="sh-badge">ON</span>
+  </div>
+  <div class="sh-row">
+    <span>Protection</span>
+    <label class="sp-toggle"><input type="checkbox" id="sh-enabled" checked/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label>
+  </div>
+  <div class="sh-row">
+    <span class="sh-site-host" id="sh-site-host">—</span>
+    <span class="sh-site-state" id="sh-site-state">Not available</span>
+  </div>
+  <div class="sh-field">
+    <label for="sh-site-mode">Site mode</label>
+    <select class="sp-select" id="sh-site-mode">
+      <option value="default">Default (Standard)</option>
+      <option value="standard">Standard</option>
+      <option value="aggressive">Aggressive</option>
+      <option value="off">Off / Pause</option>
+    </select>
+  </div>
+  <div class="sh-stats">
+    <div class="sh-stat">
+      <div class="sh-stat-lbl">This tab</div>
+      <div class="sh-stat-vals"><strong id="sh-tab-blocked">0</strong> blocked · <span id="sh-tab-surrogated">0</span> replaced</div>
+    </div>
+    <div class="sh-stat">
+      <div class="sh-stat-lbl">Total</div>
+      <div class="sh-stat-vals"><strong id="sh-total-blocked">0</strong> blocked · <span id="sh-total-surrogated">0</span> replaced</div>
+    </div>
+  </div>
   <div class="srow2"><div class="sh2"><span style="opacity:.65">Trackers Blocked</span><span class="sv" id="pv1" style="color:#10b981">0</span></div><div class="sbg"><div class="sbar" id="b1" style="background:var(--green)"></div></div></div>
-  <div class="srow2"><div class="sh2"><span style="opacity:.65">Cookies Managed</span><span class="sv" style="color:#f59e0b">472</span></div><div class="sbg"><div class="sbar" id="b2" style="background:var(--amber);width:67%"></div></div></div>
-  <div class="srow2"><div class="sh2"><span style="opacity:.65">Fingerprints Stopped</span><span class="sv" style="color:var(--acc)">38</span></div><div class="sbg"><div class="sbar" id="b3" style="background:var(--acc);width:47%"></div></div></div>
-  <div class="pnote" id="privnote">Nova is protecting your privacy</div>
+  <div class="sh-actions">
+    <button class="sp-btn" id="sh-pick-btn">Element Picker</button>
+    <button class="sp-btn" id="sh-clear-picker">Clear picked</button>
+  </div>
+  <div class="sh-foot">
+    <span class="sh-status" id="sh-panel-status">Protection active</span>
+    <button class="sp-btn" id="sh-open-settings" style="font-size:11px;padding:4px 10px">Settings…</button>
+  </div>
+  <div class="pnote" id="privnote">Nova blocked 0 trackers</div>
 </div>
 
 <!-- HISTORY PANEL -->
@@ -2695,6 +2772,64 @@ kbd.ag-kbd{font:500 11px/16px system-ui;padding:0 6px;border-radius:4px;border:1
           <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1L1 3.5V7c0 3 2.2 5.4 6 6 3.8-.6 6-3 6-6V3.5z"/><path d="M4.5 7l2 2L9.5 5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
           <div class="sp-row-label"><div class="sp-row-title">Site Permissions</div><div class="sp-row-desc">Manage camera, mic, location per site</div></div>
           <div class="sp-row-ctrl"><button class="sp-btn" id="sp-perms-btn">Manage…</button></div>
+        </div>
+      </div>
+      <div class="sp-group">
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1L1 3.5V7c0 3 2.2 5.4 6 6 3.8-.6 6-3 6-6V3.5z"/><path d="M4.5 7l2 2L9.5 5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Adblocker</div><div class="sp-row-desc">Block ads, trackers and annoyances natively with Nova Shield</div></div>
+          <div class="sp-row-ctrl"><label class="sp-toggle"><input type="checkbox" id="sp-adblock-enabled" checked/><span class="sp-toggle-track"></span><span class="sp-toggle-thumb"></span></label></div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l9 9M11.5 2.5l-9 9" stroke-linecap="round"/><circle cx="7" cy="7" r="5.5"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Element Picker</div><div class="sp-row-desc">Hide an element on the current site by clicking it</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-adblock-pick-btn">Pick element</button></div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 7h10M7 2v10" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Picked elements</div><div class="sp-row-desc">Element picker rules saved for the current site</div><div class="sp-row-desc" id="sp-adblock-picker-info"></div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn danger" id="sp-adblock-clear-picker">Clear</button></div>
+        </div>
+      </div>
+      <div class="sp-group">
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5h10M2 7h7M2 10.5h5" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Filter Lists</div><div class="sp-row-desc">Built-in and custom lists, applied in the order shown</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-adblock-update">Update Now</button></div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 1v12M1 7h12" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Add filter list</div><div class="sp-row-desc">HTTPS URL of an Adblock Plus or uBlock filter list</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-adblock-add-list">Add</button></div>
+        </div>
+        <div class="sp-ab-block">
+          <div class="sp-ab-list" id="sp-adblock-list-rows"></div>
+          <div class="sp-ab-addrow">
+            <input class="sp-input" id="sp-adblock-list-url" type="url" placeholder="https://example.com/filters.txt" autocomplete="off" spellcheck="false"/>
+          </div>
+          <div class="sp-ab-msg" id="sp-adblock-list-msg"></div>
+        </div>
+      </div>
+      <div class="sp-group">
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5h10M2 7h7M2 10.5h5" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Custom network rules</div><div class="sp-row-desc">One rule per line. Custom rules always win over site modes and filter lists.</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-adblock-save-network">Save</button></div>
+        </div>
+        <div class="sp-ab-edit">
+          <textarea class="sp-ab-text" id="sp-adblock-custom-network" placeholder="||ads.example^" spellcheck="false" autocomplete="off"></textarea>
+          <div class="sp-ab-err" id="sp-adblock-custom-network-err"></div>
+        </div>
+      </div>
+      <div class="sp-group">
+        <div class="sp-row">
+          <div class="sp-row-icon"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5h10M2 7h7M2 10.5h5" stroke-linecap="round"/></svg></div>
+          <div class="sp-row-label"><div class="sp-row-title">Custom cosmetic rules</div><div class="sp-row-desc">One selector per line. Hide matching elements on this site or all sites.</div></div>
+          <div class="sp-row-ctrl"><button class="sp-btn" id="sp-adblock-save-cosmetic">Save</button></div>
+        </div>
+        <div class="sp-ab-edit">
+          <textarea class="sp-ab-text" id="sp-adblock-custom-cosmetic" placeholder="example.com##.ad-slot" spellcheck="false" autocomplete="off"></textarea>
+          <div class="sp-ab-err" id="sp-adblock-custom-cosmetic-err"></div>
         </div>
       </div>
       <div class="sp-group">
@@ -4078,6 +4213,7 @@ function selectTab(id){
   updateLockIcon(t?.url); updateRdrLbl(t?.readerMode);
   closePanels(); closeSiteInfo();
   renderTabs();
+  try { window.novaShieldUI?.onNavigate?.(); } catch {}
 }
 
 function navTo(url){
@@ -4096,7 +4232,7 @@ function navTo(url){
     document.getElementById('urlinput').placeholder=window.novaI18n.t('Search with {engine} or enter URL…',{engine});
     const _su0=document.getElementById('surl');if(_su0)_su0.textContent='nova://newtab';
     updateBkStar(null); updateLockIcon('nova://newtab'); updateRdrLbl(false);
-    renderTabs(); return;
+    renderTabs(); try { window.novaShieldUI?.onNavigate?.(); } catch {} return;
   }
   if(bridge){
     bridge.navigate({tabId:t.id,url,isPrivate:!!t.isPrivate,holdPaint:wasNT,zoom:Number(localStorage.getItem('novaDefaultZoom') || 100)});
@@ -4113,6 +4249,7 @@ function navTo(url){
   const _ui1=document.getElementById('urlinput');if(_ui1)_ui1.value=url;
   { const _g=document.getElementById('surl'); if(_g) _g.textContent=url; }
   updateLockIcon(url); updateRdrLbl(false); renderTabs();
+  try { window.novaShieldUI?.onNavigate?.(); } catch {}
 }
 
 // SVG helpers (no emoji)
@@ -5378,8 +5515,8 @@ const bkEl=document.getElementById('sp-bkbar');if(bkEl)bkEl.checked=bkShown;
       const info=document.createElement('div');info.className='sp-ext-info';
       const nameRow=document.createElement('div');nameRow.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:3px';
       const nm=document.createElement('span');nm.className='sp-ext-name';nm.textContent=ext.name;
-      const badge=document.createElement('span');badge.className='sp-ext-badge '+(ext.path?.includes('nova-adblocker')?'builtin':'other');
-      badge.textContent=ext.path?.includes('nova-adblocker')?'Built-in':'From other sources';
+      const badge=document.createElement('span');badge.className='sp-ext-badge other';
+      badge.textContent='From other sources';
       nameRow.append(nm,badge);
       const desc=document.createElement('div');desc.className='sp-ext-desc';desc.textContent=ext.description||'No description available.';
       const meta=document.createElement('div');meta.className='sp-ext-meta';
@@ -5654,8 +5791,9 @@ Note: This imports bookmarks stored in your ${browser} profile.`);
   // ── Zoom helpers (changeZoom is defined at top level above) ─────────────────
   // (changeZoom defined at top level; onZoomChanged wired below)
 
-  bridge.onInit(({date,bookmarks,history,blocked,isPrivate,extensions,initialUrl,appVersion})=>{
+  bridge.onInit(({date,bookmarks,history,blocked,isPrivate,extensions,initialUrl,appVersion,adblock})=>{
   if(appVersion) NOVA_CURRENT_VERSION=appVersion;
+    if(adblock) window.novaShieldUI?.setState(adblock);
     // Update NTP date/time display in header
     if(date){const _ntt=document.getElementById('nt-title');if(_ntt)_ntt.textContent=new Intl.DateTimeFormat(document.documentElement.lang,{weekday:'long',month:'long',day:'numeric'}).format(new Date());}
     bookmarksData=bookmarks||[]; historyData=history||[];
@@ -5705,6 +5843,7 @@ Note: This imports bookmarks stored in your ${browser} profile.`);
       }
     }
     renderTabs();
+    try { window.novaShieldUI?.onNavigate?.(); } catch {}
   });
   bridge.onTabTitleUpdated(({tabId,title})=>{
     const t=tabs.find(x=>x.id===tabId);if(!t)return;
@@ -9452,6 +9591,400 @@ console.log('[Nova] v1.0.0 ready');
   $('pm-offer-never')?.addEventListener('click', () => respond('never'));
 
   refresh();
+})();
+</script>
+<script>
+/* ══ Nova Shield / native adblocker UI ═══════════════════════════════════════ */
+(function(){
+  'use strict';
+  const $ = id => document.getElementById(id);
+  let abState = null;
+  let abStats = { total: { blocked: 0, surrogated: 0 }, currentTab: { blocked: 0, surrogated: 0 } };
+  let shieldMsgTimer = 0;
+  let listMsgTimer = 0;
+
+  function currentHost(){
+    let url = '';
+    try { url = (typeof curTab === 'function' && curTab()?.url) || ''; } catch {}
+    if (!/^https?:\/\//i.test(url)) return '';
+    try { return new URL(url).hostname.toLowerCase(); } catch { return ''; }
+  }
+  function siteOverride(host){
+    if (!abState || !abState.sites || !host) return null;
+    const parts = host.split('.');
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = parts.slice(i).join('.');
+      const entry = abState.sites[key];
+      if (entry && (entry.mode === 'standard' || entry.mode === 'aggressive' || entry.mode === 'off')) return { host: key, mode: entry.mode };
+    }
+    return null;
+  }
+  function pickerCount(host){
+    if (!abState || !host) return 0;
+    let n = 0;
+    for (const [key, list] of Object.entries(abState.picker || {})) {
+      if (!Array.isArray(list)) continue;
+      if (host === key || host.endsWith('.' + key)) n += list.length;
+    }
+    return n;
+  }
+  function fmtTs(ts){
+    if (!ts) return 'Never';
+    try { return new Date(Number(ts)).toLocaleString(); } catch { return '—'; }
+  }
+  function flashShield(text, isErr){
+    const el = $('sh-panel-status'); if (!el) return;
+    el.textContent = text || '';
+    el.style.color = isErr ? '#ef4444' : '';
+    clearTimeout(shieldMsgTimer);
+    if (text) shieldMsgTimer = setTimeout(() => { el.textContent = abState && abState.enabled ? 'Protection active' : 'Protection off'; el.style.color = ''; }, 3500);
+  }
+  function flashListMsg(text, isErr){
+    const el = $('sp-adblock-list-msg'); if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('err', !!isErr);
+    clearTimeout(listMsgTimer);
+    if (text && !isErr) listMsgTimer = setTimeout(() => { el.textContent = ''; }, 5000);
+  }
+
+  // ── Counters ───────────────────────────────────────────────────────────────
+  function renderStats(){
+    const total = (abStats && abStats.total) || { blocked: 0, surrogated: 0 };
+    const tab = (abStats && abStats.currentTab) || { blocked: 0, surrogated: 0 };
+    const set = (id, v) => { const e = $(id); if (e) e.textContent = Number(v || 0).toLocaleString(); };
+    set('sh-tab-blocked', tab.blocked);
+    set('sh-tab-surrogated', tab.surrogated);
+    set('sh-total-blocked', total.blocked);
+    set('sh-total-surrogated', total.surrogated);
+    set('pv1', total.blocked);
+    const pn = $('privnote'); if (pn) pn.textContent = `Nova blocked ${Number(total.blocked || 0).toLocaleString()} trackers`;
+    try {
+      const t = typeof curTab === 'function' ? curTab() : null;
+      if (t) { t.blockedCount = Number(tab.blocked || 0); t.surrogatedCount = Number(tab.surrogated || 0); }
+    } catch {}
+    try { if (typeof animBars === 'function') animBars(); } catch {}
+  }
+  function applyStats(data){
+    if (!data) return;
+    if (data.total) abStats.total = { blocked: Number(data.total.blocked) || 0, surrogated: Number(data.total.surrogated) || 0 };
+    if (data.tabs) {
+      const id = typeof activeId !== 'undefined' ? activeId : null;
+      const cur = (id != null && data.tabs[id]) || (id != null && data.tabs[String(id)]) || { blocked: 0, surrogated: 0 };
+      abStats.currentTab = { blocked: Number(cur.blocked) || 0, surrogated: Number(cur.surrogated) || 0 };
+      try {
+        if (typeof tabs !== 'undefined') for (const t of tabs) {
+          const ts = data.tabs[t.id] || data.tabs[String(t.id)];
+          if (ts) { t.blockedCount = Number(ts.blocked) || 0; t.surrogatedCount = Number(ts.surrogated) || 0; }
+        }
+      } catch {}
+    }
+    renderStats();
+  }
+  async function refreshAdblockStats(){
+    if (!bridge?.getAdblockStats) { renderStats(); return; }
+    try {
+      const id = typeof activeId !== 'undefined' ? activeId : null;
+      const r = await bridge.getAdblockStats({ tabId: id });
+      if (r && r.total) abStats.total = { blocked: Number(r.total.blocked) || 0, surrogated: Number(r.total.surrogated) || 0 };
+      if (r && r.tab) abStats.currentTab = { blocked: Number(r.tab.blocked) || 0, surrogated: Number(r.tab.surrogated) || 0 };
+      renderStats();
+    } catch {}
+  }
+
+  // ── State rendering ────────────────────────────────────────────────────────
+  function renderShieldSite(){
+    const host = currentHost();
+    const hostEl = $('sh-site-host'); if (hostEl) hostEl.textContent = host || 'No web page';
+    const stateEl = $('sh-site-state');
+    const sel = $('sh-site-mode');
+    const pickBtn = $('sh-pick-btn'), clearBtn = $('sh-clear-picker');
+    const settingsPick = $('sp-adblock-pick-btn'), settingsClear = $('sp-adblock-clear-picker');
+    const hasHost = !!host;
+    const enabled = !!(abState && abState.enabled);
+    const ov = siteOverride(host);
+    const effective = !hasHost ? 'off' : (!enabled ? 'off' : (ov ? ov.mode : 'standard'));
+    if (stateEl) {
+      stateEl.textContent = !hasHost ? 'Not available'
+        : !enabled ? 'Globally paused'
+        : ov && ov.mode === 'off' ? 'Paused on this site'
+        : effective === 'aggressive' ? 'Aggressive'
+        : 'Standard';
+    }
+    if (sel) {
+      sel.disabled = !hasHost;
+      sel.value = hasHost ? (ov ? ov.mode : 'default') : 'default';
+    }
+    const nPicked = pickerCount(host);
+    if (clearBtn) clearBtn.disabled = !hasHost || nPicked === 0;
+    if (pickBtn) pickBtn.disabled = !hasHost;
+    if (settingsPick) settingsPick.disabled = !hasHost;
+    if (settingsClear) settingsClear.disabled = !hasHost || nPicked === 0;
+    const info = $('sp-adblock-picker-info');
+    if (info) {
+      info.textContent = !hasHost ? 'Open a web page to manage picked elements'
+        : nPicked === 0 ? `No picked elements on ${host}`
+        : `${nPicked} picked rule${nPicked === 1 ? '' : 's'} on ${host}`;
+    }
+  }
+
+  function renderGlobalState(){
+    const enabled = !(abState && abState.enabled === false);
+    const badge = $('sh-badge');
+    if (badge) { badge.textContent = enabled ? 'ON' : 'OFF'; badge.classList.toggle('off', !enabled); }
+    for (const id of ['sh-enabled', 'sp-adblock-enabled', 'sp-trackers']) {
+      const el = $(id); if (el) el.checked = enabled;
+    }
+    const st = $('sh-panel-status');
+    if (st && !shieldMsgTimer) st.textContent = enabled ? 'Protection active' : 'Protection off';
+  }
+
+  function renderCustomEditors(force){
+    if (!abState || !abState.custom) return;
+    for (const kind of ['network', 'cosmetic']) {
+      const ta = $('sp-adblock-custom-' + kind);
+      if (!ta || !force && ta.dataset.dirty === '1') continue;
+      if (document.activeElement === ta && !force) continue;
+      const next = (abState.custom[kind] || []).join('\n');
+      if (ta.value !== next) ta.value = next;
+      if (force) ta.dataset.dirty = '0';
+    }
+  }
+
+  function renderLists(){
+    const box = $('sp-adblock-list-rows');
+    if (!box || !abState) return;
+    box.textContent = '';
+    const lists = Array.isArray(abState.lists) ? abState.lists : [];
+    if (!lists.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sp-ab-list-meta';
+      empty.textContent = 'No filter lists configured';
+      box.appendChild(empty);
+      return;
+    }
+    for (const list of lists) {
+      const row = document.createElement('div');
+      row.className = 'sp-ab-list-row';
+      row.dataset.listId = list.id;
+      const toggle = document.createElement('label');
+      toggle.className = 'sp-toggle';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = list.enabled !== false;
+      cb.setAttribute('aria-label', list.name || list.id);
+      const track = document.createElement('span'); track.className = 'sp-toggle-track';
+      const thumb = document.createElement('span'); thumb.className = 'sp-toggle-thumb';
+      toggle.append(cb, track, thumb);
+      cb.addEventListener('change', async () => {
+        const r = await bridge?.adblockSetListEnabled({ id: list.id, enabled: cb.checked });
+        if (r && r.ok === false) { cb.checked = !cb.checked; flashListMsg(r.error || 'Could not update list', true); }
+        else { flashListMsg(`${list.name || list.id} ${cb.checked ? 'enabled' : 'disabled'}`); }
+      });
+      const info = document.createElement('div'); info.className = 'sp-ab-list-info';
+      const name = document.createElement('div'); name.className = 'sp-ab-list-name';
+      name.textContent = list.name || list.id;
+      const meta = document.createElement('div'); meta.className = 'sp-ab-list-meta';
+      meta.textContent = `${list.categoryLabel || 'Custom'} · ${Number(list.ruleCount || 0).toLocaleString()} rules · Updated ${fmtTs(list.lastUpdated)}`;
+      info.append(name, meta);
+      row.append(toggle, info);
+      if (!list.builtin) {
+        const rm = document.createElement('button');
+        rm.className = 'sp-btn danger'; rm.type = 'button'; rm.textContent = 'Remove';
+        rm.addEventListener('click', async () => {
+          rm.disabled = true;
+          const r = await bridge?.adblockRemoveList({ id: list.id });
+          if (r && r.ok === false) { rm.disabled = false; flashListMsg(r.error || 'Could not remove list', true); }
+          else { flashListMsg(`Removed ${list.name || list.id}`); refreshState(); }
+        });
+        row.append(rm);
+      }
+      box.appendChild(row);
+    }
+  }
+
+  function applyState(state, forceEditors){
+    if (!state) return;
+    abState = state;
+    renderGlobalState();
+    renderShieldSite();
+    renderCustomEditors(!!forceEditors);
+    renderLists();
+  }
+  async function refreshState(){
+    if (!bridge?.getAdblockState) return;
+    try { const s = await bridge.getAdblockState(); if (s) applyState(s); } catch {}
+  }
+
+  // ── Custom rules validation ────────────────────────────────────────────────
+  function showValidation(kind, res){
+    const err = $('sp-adblock-custom-' + kind + '-err');
+    const ta = $('sp-adblock-custom-' + kind);
+    if (!err) return;
+    if (res && res.ok) {
+      err.classList.add('ok');
+      err.classList.remove('bad');
+      if (ta) ta.classList.remove('bad');
+      err.textContent = `${Number(res.count || 0)} valid rule${Number(res.count || 0) === 1 ? '' : 's'}`;
+    } else {
+      const errors = (res && Array.isArray(res.errors)) ? res.errors : [{ line: 0, message: 'Invalid rules' }];
+      err.classList.remove('ok');
+      if (ta) ta.classList.add('bad');
+      err.textContent = errors.slice(0, 8).map(e => e && e.line ? `Line ${e.line}: ${e.message}` : (e && e.message) || 'Invalid rule').join('\n');
+    }
+  }
+  async function validateCustom(kind, text){
+    if (!bridge?.adblockValidateCustom) return null;
+    try {
+      const res = await bridge.adblockValidateCustom({ kind, text });
+      showValidation(kind, res);
+      return res;
+    } catch { return null; }
+  }
+  const validateTimers = {};
+  function wireEditor(kind){
+    const ta = $('sp-adblock-custom-' + kind);
+    const btn = $('sp-adblock-save-' + kind);
+    if (!ta) return;
+    ta.addEventListener('input', () => {
+      ta.dataset.dirty = '1';
+      clearTimeout(validateTimers[kind]);
+      validateTimers[kind] = setTimeout(() => { validateCustom(kind, ta.value); }, 250);
+    });
+    btn?.addEventListener('click', async () => {
+      const text = ta.value;
+      const v = await validateCustom(kind, text);
+      if (v && v.ok === false) return;
+      let res;
+      try { res = await bridge?.adblockSetCustom({ kind, text }); } catch { res = { ok: false, error: 'Could not save rules' }; }
+      if (res && res.ok) {
+        ta.dataset.dirty = '0';
+        showValidation(kind, { ok: true, count: res.count });
+        refreshState();
+      } else if (res) {
+        showValidation(kind, { ok: false, errors: (res.errors && res.errors.length) ? res.errors : [{ line: 0, message: res.error || 'Could not save rules' }] });
+      }
+    });
+  }
+
+  // ── Actions ────────────────────────────────────────────────────────────────
+  async function setGlobalEnabled(on){
+    let res;
+    try { res = await bridge?.adblockSetEnabled({ enabled: !!on }); } catch { res = { ok: false }; }
+    if (!res || res.ok === false) {
+      if (abState) renderGlobalState();
+      flashShield('Could not change protection', true);
+      return;
+    }
+    refreshState(); refreshAdblockStats();
+  }
+  async function setSiteMode(mode){
+    const host = currentHost();
+    if (!host) { renderShieldSite(); return; }
+    let res;
+    try { res = await bridge?.adblockSetSiteMode({ host, mode: mode || 'default' }); } catch { res = { ok: false }; }
+    if (!res || res.ok === false) {
+      if (abState) renderShieldSite();
+      flashShield(res?.error || 'Could not update site mode', true);
+      return;
+    }
+    flashShield(mode === 'off' || mode === 'default' ? 'Site mode updated' : `Site mode: ${mode}`);
+    refreshState(); refreshAdblockStats();
+  }
+  async function startPicker(){
+    const host = currentHost();
+    if (!host) { flashShield('Open a web page first', true); return; }
+    let res;
+    try { res = await bridge?.adblockStartPicker({ tabId: activeId }); } catch { res = null; }
+    if (!res || !res.ok) {
+      const msg = (res && res.error) || 'Could not start element picker';
+      flashShield(msg, true);
+      if (typeof settingsOpen !== 'undefined' && settingsOpen) flashListMsg(msg, true);
+      return;
+    }
+    try { if (typeof closePanels === 'function') closePanels(); } catch {}
+  }
+  async function clearPicker(){
+    const host = currentHost();
+    if (!host) return;
+    let res;
+    try { res = await bridge?.adblockClearPicker({ host }); } catch { res = null; }
+    if (res && res.ok === false) { flashShield(res.error || 'Could not clear picked elements', true); return; }
+    flashShield('Cleared picked elements');
+    refreshState(); refreshAdblockStats();
+  }
+
+  wireEditor('network');
+  wireEditor('cosmetic');
+
+  $('sh-enabled')?.addEventListener('change', e => setGlobalEnabled(e.target.checked));
+  $('sp-adblock-enabled')?.addEventListener('change', e => setGlobalEnabled(e.target.checked));
+  $('sp-trackers')?.addEventListener('change', e => setGlobalEnabled(e.target.checked));
+  $('sh-site-mode')?.addEventListener('change', e => setSiteMode(e.target.value));
+  $('sh-pick-btn')?.addEventListener('click', e => { e.stopPropagation(); startPicker(); });
+  $('sp-adblock-pick-btn')?.addEventListener('click', () => startPicker());
+  $('sh-clear-picker')?.addEventListener('click', e => { e.stopPropagation(); clearPicker(); });
+  $('sp-adblock-clear-picker')?.addEventListener('click', () => clearPicker());
+  $('sh-open-settings')?.addEventListener('click', e => {
+    e.stopPropagation();
+    try { closePanels(); } catch {}
+    try { openSettings('privacy'); } catch {}
+  });
+
+  $('sp-adblock-add-list')?.addEventListener('click', async () => {
+    const input = $('sp-adblock-list-url');
+    const url = (input?.value || '').trim();
+    if (!url) { flashListMsg('Enter an HTTPS filter list URL', true); input?.focus(); return; }
+    const btn = $('sp-adblock-add-list'); if (btn) btn.disabled = true;
+    flashListMsg('Downloading filter list…');
+    let res;
+    try { res = await bridge?.adblockAddList({ url }); } catch { res = { ok: false, error: 'Could not add filter list' }; }
+    if (btn) btn.disabled = false;
+    if (!res || res.ok === false) {
+      flashListMsg((res && res.error) || 'Could not add filter list', true);
+      return;
+    }
+    if (input) input.value = '';
+    if (res.existing) flashListMsg('That filter list is already added');
+    else if (res.warning) flashListMsg(`Added, but the download failed: ${res.warning}`, true);
+    else flashListMsg(`Added ${res.entry?.name || 'filter list'}`);
+    refreshState();
+  });
+  $('sp-adblock-update')?.addEventListener('click', async () => {
+    const btn = $('sp-adblock-update');
+    if (btn) { btn.disabled = true; btn.textContent = 'Updating…'; }
+    flashListMsg('Updating filter lists…');
+    let res;
+    try { res = await bridge?.adblockUpdateLists(); } catch { res = { ok: false, errors: [{ error: 'Update failed' }] }; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Update Now'; }
+    if (res && res.busy) flashListMsg('An update is already running');
+    else if (res && res.ok) flashListMsg(`Updated ${Array.isArray(res.results) ? res.results.length : 0} filter list${(res.results || []).length === 1 ? '' : 's'}`);
+    else {
+      const errs = (res && Array.isArray(res.errors) && res.errors.length)
+        ? res.errors.map(e => e.error || 'download failed').slice(0, 3).join('; ')
+        : 'Update failed';
+      flashListMsg(`Some lists failed to update: ${errs}`, true);
+    }
+    refreshState();
+  });
+
+  if (bridge) {
+    bridge.onAdblockState?.(s => applyState(s));
+    bridge.onAdblockStats?.(s => applyStats(s));
+  }
+  window.novaShieldUI = {
+    setState: s => applyState(s, false),
+    refreshState,
+    applyStats,
+    refreshStats: refreshAdblockStats,
+    onNavigate: () => { renderShieldSite(); refreshAdblockStats(); },
+    openSettings: () => { try { closePanels(); openSettings('privacy'); } catch {} },
+  };
+
+  // Initial load (works even if the startup payload arrived before this script).
+  renderGlobalState();
+  renderShieldSite();
+  renderStats();
+  refreshState();
+  refreshAdblockStats();
 })();
 </script>
 <script src="live.js"></script>

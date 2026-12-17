@@ -9,6 +9,8 @@ const fs    = require('fs');
 const { requestAI } = require('./ai-request');
 const agentGuard = require('./agent-guard');
 const sitePermissions = require('./site-permissions');
+const adblock = require('./adblock');
+const { hostOfURL, hostMatches } = require('./adblock/util');
 const { createMcp } = require('./mcp');
 const { startUIServer } = require('./ui-server');
 const { pathToFileURL, fileURLToPath } = require('url');
@@ -131,54 +133,187 @@ const dlItems    = new Map();                      // id → DownloadItem while 
 const dlEvents   = new (require('events'))();      // 'started' / 'done' for AI apps waiting on downloads
 let blockedCount = 0;
 
-// ── Tracker blocking ──────────────────────────────────────────────────────────
-const TRACKERS = [
-  'doubleclick.net','googleadservices.com','googlesyndication.com',
-  'google-analytics.com','googletagmanager.com','googletagservices.com',
-  'adnxs.com','adsrvr.org','rubiconproject.com','pubmatic.com',
-  'openx.net','criteo.com','scorecardresearch.com','comscore.com',
-  'quantserve.com','taboola.com','outbrain.com','hotjar.com',
-  'mouseflow.com','fullstory.com','mixpanel.com','segment.io',
-  'amplitude.com','facebook.net','connect.facebook.net',
-  'ads.twitter.com','analytics.tiktok.com','px.ads.linkedin.com',
-  'adform.net','moatads.com','statcounter.com',
-];
-// Domains that should NEVER be blocked (media CDNs, auth endpoints)
-const WHITELIST = new Set([
-  // YouTube + Google CDN (never block)
-  'youtube.com','youtu.be','ytimg.com','googlevideo.com','yt3.ggpht.com',
-  'i.ytimg.com','s.ytimg.com','yt3.googleusercontent.com',
-  'youtube-nocookie.com','youtubei.googleapis.com',
-  // Google auth + Supabase (Nova accounts, Live sessions)
-  'accounts.google.com','oauth2.googleapis.com','apis.google.com',
-  'supabase.co','supabase.com',
-  // Microsoft OAuth
-  'login.microsoftonline.com','login.live.com','microsoftonline.com',
-  'microsoft.com','live.com','outlook.com','office.com',
-  // Puter.js — requires cookies and scripts to function (free AI)
-  'puter.com','js.puter.com','api.puter.com','cdn.puter.com',
-  // CDN
-  'cdn.jsdelivr.net','cdnjs.cloudflare.com','unpkg.com',
-  'fonts.googleapis.com','fonts.gstatic.com',
-  // Dev tools + Nova
-  'github.com','githubusercontent.com','ghcr.io',
-  'cloudflare.com','cloudflareinsights.com',
-  // AI providers
-  'api.groq.com','api.anthropic.com','api.openai.com',
-  'generativelanguage.googleapis.com','openrouter.ai','api.together.xyz',
-  // Utilities
-  'ipapi.co','ip-api.com','ipify.org','wttr.in',
-  'hacker-news.firebaseio.com',
-]);
-const isBlocked = url => {
+// ── Native adblocker (Nova Shield) ────────────────────────────────────────────
+// Built-in, stealth, customizable blocker (adblock/). No extension is loaded.
+// WHITELIST (media CDNs, auth endpoints) is shared with the engine.
+const { WHITELIST } = adblock;
+const wcViews = new Map(); // webContents.id → { ctx, tabId, view }
+const adblockManager = adblock.createManager({
+  dataDir: DATA_DIR,
+  // Chromium's network stack handles decompression, redirects and timeouts
+  // reliably for large filter lists (Node's global fetch can stall/crash).
+  fetchImpl: (url, opts) => net.fetch(url, opts),
+  onStats: stats => onAdblockStats(stats),
+  onStateChange: info => onAdblockStateChange(info),
+});
+try { adblockManager.init(); }
+catch (e) { console.warn('[Nova Shield] init failed:', e && e.message); }
+
+function onAdblockStats(stats) {
+  blockedCount = stats.total.blocked;
+  broadcast('blocked-count', blockedCount);
+  windowContexts.forEach(ctx => {
+    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
+    const tabs = {};
+    for (const id of Object.keys(stats.tabs || {})) {
+      const entry = wcViews.get(Number(id));
+      if (entry && entry.ctx === ctx) tabs[entry.tabId] = { ...stats.tabs[id] };
+    }
+    try { ctx.mainWindow.webContents.send('adblock-stats', { total: { ...stats.total }, tabs }); } catch {}
+  });
+}
+
+function pushAdblockConfig(info) {
+  const stealthChanged = !!(info && info.stealthChanged);
+  const reason = info && info.reason;
+  windowContexts.forEach(ctx => {
+    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
+    ctx.views.forEach(v => {
+      const wc = v && v.webContents;
+      if (!wc || wc.isDestroyed()) return;
+      const url = wc.getURL();
+      if (!/^https?:/i.test(url)) return;
+      if (stealthChanged) {
+        // Stealth injection happens at document_start: reload affected pages.
+        if (reason !== 'siteMode' || !info.host || hostMatches(hostOfURL(url), info.host)) {
+          try { wc.reload(); } catch {}
+        }
+        return;
+      }
+      try { wc.send('adblock-config-update', adblockManager.getPageConfig(url)); } catch {}
+    });
+  });
+}
+
+function onAdblockStateChange(info) {
+  try { broadcast('adblock-state', adblockManager.getStateForUI()); } catch {}
+  pushAdblockConfig(info);
+}
+
+// ── Native adblocker IPC ──────────────────────────────────────────────────────
+const adblockFromUI = e => !!getCtx(e.sender);
+const ADBLOCK_MAX_RULES_TEXT = 512 * 1024;
+const ADBLOCK_EMPTY_PAGE_CONFIG = Object.freeze({
+  revision: 0, host: '', mode: 'off', enabled: false, stealth: false, stealthScript: '',
+  pageScript: '', cosmetic: { css: '', selectors: [], chains: [] },
+});
+
+// Synchronous config fetch from preload-page.js at document_start (page views).
+ipcMain.on('adblock-page-config', e => {
   try {
-    const h = new URL(url).hostname.replace(/^www\./, '');
-    // Never block whitelisted domains
-    if (WHITELIST.has(h)) return false;
-    for (const w of WHITELIST) { if (h.endsWith('.' + w)) return false; }
-    return TRACKERS.some(t => h === t || h.endsWith('.' + t));
-  } catch { return false; }
-};
+    const wc = e.sender;
+    const url = wc && !wc.isDestroyed() ? wc.getURL() : '';
+    e.returnValue = adblockManager.getPageConfig(url);
+  } catch {
+    e.returnValue = ADBLOCK_EMPTY_PAGE_CONFIG;
+  }
+});
+
+// Element picker confirmation from the page's isolated world preload.
+ipcMain.handle('adblock-picker-result', (e, payload) => {
+  try {
+    const wc = e.sender;
+    const entry = wcViews.get(wc.id);
+    let host = entry && entry.view?.webContents && !entry.view.webContents.isDestroyed()
+      ? hostOfURL(entry.view.webContents.getURL()) : '';
+    if (!host && wc && !wc.isDestroyed()) host = hostOfURL(wc.getURL());
+    if (!host) return { ok: false, error: 'No site to attach the rule to' };
+    const selector = payload && typeof payload.selector === 'string' ? payload.selector.slice(0, 2048) : '';
+    return adblockManager.addPickerRule(host, selector);
+  } catch {
+    return { ok: false, error: 'Picker failed' };
+  }
+});
+
+ipcMain.handle('adblock-get-state', e => {
+  if (!adblockFromUI(e)) return null;
+  return adblockManager.getStateForUI();
+});
+
+ipcMain.handle('adblock-get-stats', (e, payload) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx) return null;
+  const out = { total: adblockManager.getTotalStats(), tab: { blocked: 0, surrogated: 0 } };
+  const tabId = payload && (typeof payload.tabId === 'number' || typeof payload.tabId === 'string') ? payload.tabId : null;
+  const v = tabId != null ? ctx.views.get(tabId) : null;
+  if (v && v.webContents && !v.webContents.isDestroyed()) out.tab = adblockManager.getTabStats(v.webContents.id);
+  return out;
+});
+
+ipcMain.handle('adblock-set-enabled', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  return adblockManager.setEnabled(!!(payload && payload.enabled === true));
+});
+
+ipcMain.handle('adblock-set-site-mode', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  const host = payload && typeof payload.host === 'string' ? payload.host.slice(0, 253) : '';
+  const mode = payload && typeof payload.mode === 'string' && payload.mode.length <= 16 ? payload.mode : '';
+  return adblockManager.setSiteMode(host, mode);
+});
+
+ipcMain.handle('adblock-set-list-enabled', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  const id = payload && typeof payload.id === 'string' ? payload.id.slice(0, 80) : '';
+  return adblockManager.setListEnabled(id, !!(payload && payload.enabled === true));
+});
+
+ipcMain.handle('adblock-add-list', async (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  const url = payload && typeof payload.url === 'string' ? payload.url.slice(0, 2048) : '';
+  try { return await adblockManager.addUserList(url); }
+  catch { return { ok: false, error: 'Could not add filter list' }; }
+});
+
+ipcMain.handle('adblock-remove-list', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  const id = payload && typeof payload.id === 'string' ? payload.id.slice(0, 80) : '';
+  return adblockManager.removeList(id);
+});
+
+ipcMain.handle('adblock-update-lists', async e => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized', results: [], errors: [] };
+  try { return await adblockManager.updateAllLists(); }
+  catch { return { ok: false, error: 'Update failed', results: [], errors: [] }; }
+});
+
+ipcMain.handle('adblock-validate-custom', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, errors: [{ line: 0, message: 'Unauthorized' }], count: 0 };
+  const kind = payload && payload.kind;
+  if (kind !== 'network' && kind !== 'cosmetic') return { ok: false, errors: [{ line: 0, message: 'Unknown rule type' }], count: 0 };
+  const text = payload && typeof payload.text === 'string' ? payload.text : '';
+  if (text.length > ADBLOCK_MAX_RULES_TEXT) return { ok: false, errors: [{ line: 0, message: 'Rules text is too large' }], count: 0 };
+  return adblockManager.validateCustom(kind, text);
+});
+
+ipcMain.handle('adblock-set-custom', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized', errors: [] };
+  const kind = payload && payload.kind;
+  if (kind !== 'network' && kind !== 'cosmetic') return { ok: false, error: 'Unknown rule type', errors: [] };
+  const text = payload && typeof payload.text === 'string' ? payload.text : null;
+  if (text == null) return { ok: false, error: 'Invalid rules payload', errors: [] };
+  if (text.length > ADBLOCK_MAX_RULES_TEXT) return { ok: false, error: 'Rules text is too large', errors: [] };
+  return adblockManager.setCustomRules(kind, text);
+});
+
+ipcMain.handle('adblock-picker-start', (e, payload) => {
+  const ctx = getCtx(e.sender);
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  const tabId = payload && (typeof payload.tabId === 'number' || typeof payload.tabId === 'string') ? payload.tabId : null;
+  const v = tabId != null ? ctx.views.get(tabId) : null;
+  if (!v || !v.webContents || v.webContents.isDestroyed()) return { ok: false, error: 'Open a web page first' };
+  const url = v.webContents.getURL();
+  const host = hostOfURL(url);
+  if (!host || !/^https?:/i.test(url)) return { ok: false, error: 'Element picker works on web pages only' };
+  try { v.webContents.send('adblock-picker-start'); } catch { return { ok: false, error: 'Could not start element picker' }; }
+  return { ok: true, host };
+});
+
+ipcMain.handle('adblock-clear-picker', (e, payload) => {
+  if (!adblockFromUI(e)) return { ok: false, error: 'Unauthorized' };
+  const host = payload && typeof payload.host === 'string' ? payload.host.slice(0, 253) : '';
+  return adblockManager.clearPickerRules(host);
+});
 
 // Report the engine actually rendering the page so sites select supported features.
 const CHROME_UA = app.userAgentFallback
@@ -245,10 +380,27 @@ function installSessionHooks(ses) {
       try { host = new URL(url).hostname; } catch {}
       if (!isLocalHost(host)) return cb({ redirectURL: 'https://' + url.slice('http://'.length) });
     }
-    if (isBlocked(url)) { blockedCount++; broadcast('blocked-count', blockedCount); return cb({ cancel: true }); }
-    // "Show images" off: block page images (never the Nova UI's own images)
+    // "Show images" off: block page images (never the Nova UI's own images).
+    // Kept ahead of the adblocker so its cancel always wins over a surrogate.
     if (_blockImages && details.resourceType === 'image' && !windowContexts.has(details.webContentsId))
       return cb({ cancel: true });
+    // Native adblocker (Nova Shield): filter lists, custom rules, surrogates
+    try {
+      if (adblockManager.ready) {
+        const entry = details.webContentsId != null ? wcViews.get(details.webContentsId) : null;
+        let pageHost = '';
+        if (entry && entry.view && entry.view.webContents && !entry.view.webContents.isDestroyed()) {
+          pageHost = hostOfURL(entry.view.webContents.getURL());
+        } else if (details.webContentsId != null) {
+          try {
+            const wc = require('electron').webContents.fromId(details.webContentsId);
+            if (wc && !wc.isDestroyed()) pageHost = hostOfURL(wc.getURL());
+          } catch {}
+        }
+        const decision = adblockManager.handleRequest(details, { pageHost });
+        if (decision) return cb(decision);
+      }
+    } catch {}
     cb({});
   });
 
@@ -494,6 +646,7 @@ function createWindow(isPrivate = false, initialUrl = null, pos = null) {
       appVersion: APP_VERSION,
       bookmarks, history: history.slice(0, 100), blocked: blockedCount,
       isPrivate, extensions: loadedExts,
+      adblock: adblockManager.ready ? adblockManager.getStateForUI() : null,
       initialUrl,
     });
   });
@@ -687,6 +840,12 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   // view.webContents reads as undefined, but events can still arrive while it
   // tears down. This reference stays valid and reports isDestroyed().
   const pageWc = view.webContents;
+  // Adblocker bookkeeping: per-tab counters + page host resolution.
+  view._wcId = pageWc.id;
+  wcViews.set(pageWc.id, { ctx, tabId, view });
+  pageWc.once('destroyed', () => {
+    try { wcViews.delete(pageWc.id); adblockManager.removeTabCounters(pageWc.id); } catch {}
+  });
   // Tab handlers ignore events that arrive after the page was closed.
   const guarded = fn => (...args) => { if (!pageWc.isDestroyed()) return fn(...args); };
   const onPage = (event, fn) => pageWc.on(event, guarded(fn));
@@ -767,6 +926,8 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
   const send = (ch, d) => { if (!ctx.mainWindow.isDestroyed()) ctx.mainWindow.webContents.send(ch, d); };
 
   onPage('did-navigate', (e, u) => {
+    // New document committed: reset the per-tab shield counters
+    try { adblockManager.resetTabCounters(pageWc.id); } catch {}
     // Our own error page is a data: URL — keep showing the URL that failed, and keep it out of history
     if (u && u.startsWith('data:') && view._errorUrl) {
       send('tab-navigated', { tabId, url: view._errorUrl, title: 'Page unavailable' });
@@ -906,6 +1067,9 @@ function createView(ctx, tabId, url, zoom = 100, { holdPaint = false } = {}) {
         sep();
         items.push({ label: 'View page source', click: () => send('open-url-new-tab', { url: 'view-source:' + wc.getURL() }) });
       }
+    }
+    if (!p.isEditable) {
+      items.push({ label: 'Block element…', click: () => { try { if (!wc.isDestroyed()) wc.send('adblock-picker-start'); } catch {} } });
     }
     sep();
     items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
@@ -1106,6 +1270,10 @@ function destroyView(ctx, id) {
   ctx.views.delete(id);
   if (ctx.activeViewId === id) ctx.activeViewId = null;
   if (ctx._heldView === v) ctx._heldView = null;
+  if (v._wcId != null) {
+    wcViews.delete(v._wcId);
+    try { adblockManager.removeTabCounters(v._wcId); } catch {}
+  }
   try { if (!ctx.mainWindow.isDestroyed()) detachView(ctx.mainWindow, v); } catch {}
   closeView(v);
 }
@@ -1921,7 +2089,7 @@ function installPermissions(ses) {
   ses.setPermissionCheckHandler((wc, permission, origin, details) => manager.check(wc, permission, origin, details));
   ses.setDevicePermissionHandler?.(() => false); // no USB/HID/serial/Bluetooth chooser yet
 }
-app.on('session-created', installPermissions);
+app.on('session-created', ses => { installPermissions(ses); installSessionHooks(ses); });
 // Site permission requests waiting in a tab's bubble, and stored choices, for AI apps.
 const pendingPermissionAsks = new Set();
 const SITE_PERMISSION_IDS = ['camera', 'microphone', 'geolocation', 'notifications', 'midi', 'clipboard', 'screen', 'idle', 'windows', 'external'];
@@ -3139,28 +3307,23 @@ app.whenReady().then(async () => {
     });
   } catch(e) { /* already registered */ }
 
-  // Tracker blocking, HTTPS-only, GPC, UA and header rules for the default session
+  // Native adblocker: ensure state is loaded and start periodic list refresh
+  try {
+    if (!adblockManager.ready) adblockManager.init();
+    adblockManager.startAutoRefresh();
+  } catch (e) { console.warn('[Nova Shield] startup failed:', e && e.message); }
+
+  // Tracker/ad blocking, HTTPS-only, GPC, UA and header rules for the default session
   // (also installs the downloads handler and the dev-mode network log)
   installSessionHooks(session.defaultSession);
 
   await loadSavedExtensions();
 
-  // Auto-load Nova Shield if the folder exists next to main.js
-  const ADBLOCKER_PATH = path.join(__dirname, 'nova-adblocker');
-  if (fs.existsSync(path.join(ADBLOCKER_PATH, 'manifest.json'))) {
-    try {
-      const loaded = await extensionsOf(session.defaultSession).loadExtension(ADBLOCKER_PATH, { allowFileAccess: true });
-      if (!loadedExts.find(x => x.id === loaded.id))
-        loadedExts.push({ id: loaded.id, name: loaded.name, version: loaded.version || '?', path: ADBLOCKER_PATH, enabled: true });
-      console.log('[Nova Shield] Auto-loaded:', loaded.name);
-    } catch (err) { console.warn('[Nova Shield] Auto-load failed:', err.message); }
-  }
-
   createWindow(false);
   starting = false;
   startMcp();
 });
-app.on('before-quit', () => { try { pmLock(); } catch {} try { mcp?.close(); } catch {} });
+app.on('before-quit', () => { try { pmLock(); } catch {} try { mcp?.close(); } catch {} try { adblockManager.dispose(); } catch {} });
 // GPU process reset (common on Windows after sleep / long minimize): pages can stay
 // blank until repainted, so re-layout and invalidate every window's pages.
 app.on('child-process-gone', (_e, details) => {

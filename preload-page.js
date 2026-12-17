@@ -8,6 +8,537 @@
  */
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
+// ════════════════════════════════════════════════════════════════════════════
+// NOVA SHIELD — native adblocker page bootstrap (document_start, isolated world)
+// - Fetches the host's stealth + cosmetic config synchronously from main.
+// - Injects the stealth script into the page's main world via executeJavaScript
+//   (no globals, no Electron APIs, no markers).
+// - Injects compiled cosmetic CSS through webFrame.insertCSS (user origin) and
+//   applies picker shadow/iframe chain rules with a DOM walker.
+// - Hosts the element picker overlay in a closed shadow root.
+// ════════════════════════════════════════════════════════════════════════════
+(function novaShield() {
+  let config = null;
+  let cssKey = null, appliedCss = '', lastStealth = '', lastPageScript = '';
+  let hiddenEls = new Map();
+  let chainTimer = 0, chainObserver = null, chainApplyT = 0;
+
+  function fetchConfig() {
+    try { return ipcRenderer.sendSync('adblock-page-config') || null; } catch { return null; }
+  }
+  function runStealth(script) {
+    if (typeof script !== 'string' || !script || script === lastStealth) return;
+    lastStealth = script;
+    try {
+      const p = webFrame.executeJavaScript(script);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+  }
+  function runPageScript(script) {
+    if (typeof script !== 'string' || !script || script === lastPageScript) return;
+    lastPageScript = script;
+    try {
+      const p = webFrame.executeJavaScript(script);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+  }
+  function applyCss(css) {
+    css = typeof css === 'string' ? css : '';
+    if (css === appliedCss) return;
+    appliedCss = css;
+    const oldKey = cssKey; cssKey = null;
+    if (oldKey) { try { webFrame.removeInsertedCSS(oldKey); } catch {} }
+    if (!css) return;
+    try {
+      const res = webFrame.insertCSS(css, { cssOrigin: 'user' });
+      if (res && typeof res.then === 'function') {
+        res.then(k => {
+          if (appliedCss === css) cssKey = k;
+          else { try { webFrame.removeInsertedCSS(k); } catch {} }
+        }).catch(() => {});
+      } else cssKey = res;
+    } catch {}
+  }
+
+  // ── Picker chains (shadow roots + same-origin iframes) ────────────────────
+  const SEG_IFRAME = /^iframe\(([\s\S]+)\)$/;
+  const SEG_SHADOW = /^shadow\(([\s\S]+)\)$/;
+  function parseChain(chain) {
+    return String(chain).split('>>>').map(s => s.trim()).filter(Boolean).map(seg => {
+      let m = seg.match(SEG_IFRAME); if (m) return { kind: 'iframe', sel: m[1].trim() };
+      m = seg.match(SEG_SHADOW); if (m) return { kind: 'shadow', sel: m[1].trim() };
+      return { kind: 'plain', sel: seg };
+    });
+  }
+  function queryAll(root, sel) {
+    try { return root && typeof root.querySelectorAll === 'function' ? Array.from(root.querySelectorAll(sel)) : []; }
+    catch { return []; }
+  }
+  function resolveChain(doc, chain) {
+    let segs;
+    try { segs = parseChain(chain); } catch { return []; }
+    if (!segs.length) return [];
+    let roots = [doc];
+    for (let i = 0; i < segs.length - 1; i++) {
+      const seg = segs[i], next = [];
+      for (const root of roots) {
+        for (const el of queryAll(root, seg.sel)) {
+          try {
+            if (seg.kind === 'iframe') {
+              const idoc = el.contentDocument;
+              if (idoc) next.push(idoc);
+            } else if (seg.kind === 'shadow') {
+              if (el.shadowRoot) next.push(el.shadowRoot);
+            } else {
+              if (el.shadowRoot) next.push(el.shadowRoot);
+              else if (el.contentDocument) next.push(el.contentDocument);
+            }
+          } catch {}
+        }
+      }
+      roots = next;
+      if (!roots.length) return [];
+    }
+    const last = segs[segs.length - 1], out = [];
+    for (const root of roots) for (const el of queryAll(root, last.sel)) out.push(el);
+    return out;
+  }
+  function snapshotStyle(el) {
+    const out = {};
+    for (const prop of ['display', 'height', 'overflow']) {
+      const v = el.style.getPropertyValue(prop);
+      out[prop] = v ? { value: v, priority: el.style.getPropertyPriority(prop) } : null;
+    }
+    return out;
+  }
+  function hideEl(el) {
+    try {
+      el.style.setProperty('display', 'none', 'important');
+      el.style.setProperty('height', '0', 'important');
+      el.style.setProperty('overflow', 'hidden', 'important');
+    } catch {}
+  }
+  function restoreEl(el, saved) {
+    try {
+      for (const prop of ['display', 'height', 'overflow']) {
+        const s = saved && saved[prop];
+        if (s) el.style.setProperty(prop, s.value, s.priority);
+        else el.style.removeProperty(prop);
+      }
+    } catch {}
+  }
+  function hasChains() {
+    return !!(config && config.cosmetic && Array.isArray(config.cosmetic.chains) && config.cosmetic.chains.length);
+  }
+  function applyChains() {
+    const chains = hasChains() ? config.cosmetic.chains : [];
+    const next = new Map();
+    for (const chain of chains) {
+      if (typeof chain !== 'string') continue;
+      let els;
+      try { els = resolveChain(document, chain); } catch { els = []; }
+      for (const el of els) {
+        if (!el || el.nodeType !== 1 || next.has(el)) continue;
+        if (hiddenEls.has(el)) { next.set(el, hiddenEls.get(el)); continue; }
+        next.set(el, snapshotStyle(el));
+        hideEl(el);
+      }
+    }
+    for (const [el, saved] of hiddenEls) {
+      if (!next.has(el)) restoreEl(el, saved);
+    }
+    hiddenEls = next;
+  }
+  function scheduleChains() {
+    if (chainApplyT || !hasChains()) return;
+    chainApplyT = setTimeout(() => { chainApplyT = 0; applyChains(); }, 30);
+  }
+  function ensureChainWatchers() {
+    if (!hasChains()) {
+      if (chainObserver) { try { chainObserver.disconnect(); } catch {} chainObserver = null; }
+      if (chainTimer) { clearInterval(chainTimer); chainTimer = 0; }
+      if (hiddenEls.size) applyChains();
+      return;
+    }
+    if (!chainObserver) {
+      try {
+        chainObserver = new MutationObserver(() => scheduleChains());
+        chainObserver.observe(document, { childList: true, subtree: true });
+      } catch {}
+    }
+    if (!chainTimer) chainTimer = setInterval(() => { if (hasChains()) applyChains(); else ensureChainWatchers(); }, 1200);
+    scheduleChains();
+  }
+
+  function applyConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    config = cfg;
+    runPageScript(typeof cfg.pageScript === 'string' ? cfg.pageScript : '');
+    runStealth(typeof cfg.stealthScript === 'string' ? cfg.stealthScript : '');
+    applyCss(cfg.cosmetic && cfg.cosmetic.css);
+    ensureChainWatchers();
+  }
+
+  if (window.top === window) {
+    config = fetchConfig();
+    if (config) applyConfig(config);
+    ipcRenderer.on('adblock-config-update', (_e, cfg) => { try { applyConfig(cfg); } catch {} });
+    document.addEventListener('DOMContentLoaded', () => { if (hasChains()) scheduleChains(); });
+  }
+
+  // ── Element picker overlay (closed shadow root, isolated world) ───────────
+  const PICK_STYLE = `
+    .hl{position:fixed;pointer-events:none;border:2px solid #4f8cff;background:rgba(79,140,255,.16);box-sizing:border-box;z-index:2147483646;border-radius:2px;display:none}
+    .bar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);pointer-events:auto;display:flex;align-items:center;gap:10px;
+      max-width:min(92vw,760px);padding:10px 12px;background:#1c1c26;color:#e2e8f0;border:1px solid rgba(255,255,255,.16);
+      border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.45);font:13px system-ui,'Segoe UI',sans-serif;z-index:2147483647;box-sizing:border-box}
+    .txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+    .ttl{font-weight:600;font-size:12px;white-space:nowrap}
+    .sel{font:11px ui-monospace,Consolas,monospace;color:#93c5fd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
+    button{font:600 12px system-ui,'Segoe UI',sans-serif;padding:6px 12px;border-radius:7px;cursor:pointer;border:1px solid rgba(255,255,255,.14);
+      background:rgba(255,255,255,.08);color:#e2e8f0;white-space:nowrap}
+    button:hover:not(:disabled){background:rgba(255,255,255,.16)}
+    button.pri{background:#4f8cff;border-color:#4f8cff;color:#fff}
+    button:disabled{opacity:.45;cursor:default}
+    .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);padding:9px 16px;border-radius:9px;background:#1c1c26;color:#e2e8f0;
+      border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.45);font:600 12px system-ui,'Segoe UI',sans-serif;z-index:2147483647}
+  `;
+
+  let picking = false, pickHost = null, pickRoot = null, pickBox = null, pickBar = null;
+  let pickTitle = null, pickSel = null, pickOk = null;
+  let pickHover = null, pickFrozen = null, pickSelector = '', pickStack = [];
+
+  function cssEscape(s) {
+    try { if (typeof CSS !== 'undefined' && CSS.escape) return CSS.escape(s); } catch {}
+    return String(s).replace(/[^a-zA-Z0-9_-]/g, c => '\\' + c);
+  }
+  function uniqueMatch(doc, sel, el) {
+    try { const list = doc.querySelectorAll(sel); return list.length === 1 && list[0] === el; } catch { return false; }
+  }
+  function nthOfType(el) {
+    const tag = el.localName;
+    let n = 1, sib = el;
+    while ((sib = sib.previousElementSibling)) if (sib.localName === tag) n++;
+    return ':nth-of-type(' + n + ')';
+  }
+  // Builds a stable selector for `el` within `doc` (Document, ShadowRoot or iframe doc).
+  function selectorFor(el, doc) {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = /^[a-z][a-z0-9-]*$/.test(el.localName || '') ? el.localName : 'div';
+    if (el.id) {
+      const byId = '#' + cssEscape(String(el.id));
+      if (byId.length <= 200 && uniqueMatch(doc, byId, el)) return byId;
+    }
+    const classes = [];
+    try {
+      for (const c of Array.from(el.classList || [])) {
+        if (classes.length >= 2) break;
+        if (typeof c === 'string' && /^[A-Za-z_-][A-Za-z0-9_-]{0,39}$/.test(c)) classes.push('.' + cssEscape(c));
+      }
+    } catch {}
+    let cur = tag + classes.join('');
+    if (uniqueMatch(doc, cur, el)) return cur;
+    const withNth = cur + nthOfType(el);
+    if (uniqueMatch(doc, withNth, el) && withNth.length <= 300) return withNth;
+    cur = withNth;
+    let node = el;
+    for (let depth = 0; depth < 5 && node && node.nodeType === 1; depth++) {
+      const pn = node.parentNode;
+      if (!pn || pn.nodeType === 9 || pn.nodeType === 11) break;
+      const parent = node.parentElement;
+      if (!parent || parent === doc.documentElement || parent.nodeType !== 1) break;
+      if (parent === doc.body) { cur = 'body > ' + cur; break; }
+      const ptag = /^[a-z][a-z0-9-]*$/.test(parent.localName || '') ? parent.localName : 'div';
+      let psel = ptag;
+      if (parent.id) {
+        const pid = '#' + cssEscape(String(parent.id));
+        if (uniqueMatch(doc, pid, parent)) { cur = pid + ' > ' + cur; break; }
+      }
+      const pcls = [];
+      try {
+        for (const c of Array.from(parent.classList || [])) {
+          if (pcls.length >= 1) break;
+          if (typeof c === 'string' && /^[A-Za-z_-][A-Za-z0-9_-]{0,39}$/.test(c)) pcls.push('.' + cssEscape(c));
+        }
+      } catch {}
+      psel += pcls.join('') + nthOfType(parent);
+      cur = psel + ' > ' + cur;
+      if (cur.length > 900) break;
+      if (uniqueMatch(doc, cur, el)) return cur;
+      node = parent;
+    }
+    return cur.length <= 1000 ? cur : (tag + nthOfType(el));
+  }
+
+  // Smart target: when the clicked leaf sits inside an ad-like container
+  // (e.g. a YouTube feed ad card or promoted post), prefer the nearest
+  // ancestor whose id/class/attributes carry an ad-ish token. The user can
+  // still widen/narrow the selection with ArrowUp / ArrowDown.
+  const AD_TOKENS = new Set([
+    'ad', 'ads', 'advert', 'adverts', 'advertisement', 'advertisements',
+    'advertising', 'advertiser', 'sponsor', 'sponsored', 'sponsorship',
+    'promoted', 'adsbygoogle', 'taboola', 'outbrain', 'mgid', 'zergnet',
+  ]);
+  function tokenizeAdText(value) {
+    if (typeof value !== 'string' || !value) return [];
+    return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
+      .split(/[^a-z0-9]+/).filter(Boolean);
+  }
+  function classString(el) {
+    const c = el.className;
+    if (typeof c === 'string') return c;
+    try { if (c && typeof c.baseVal === 'string') return c.baseVal; } catch {}
+    return '';
+  }
+  function isAdLikeEl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.localName;
+    if (tag === 'html' || tag === 'body') return false;
+    const attrs = [];
+    try { if (el.id) attrs.push(String(el.id)); } catch {}
+    attrs.push(classString(el));
+    for (const a of ['data-testid', 'data-ad', 'data-ad-slot', 'data-ad-client', 'data-pagelet', 'data-component-type', 'aria-label']) {
+      try {
+        const v = el.getAttribute && el.getAttribute(a);
+        if (v) attrs.push(v);
+      } catch {}
+    }
+    try {
+      if (el.hasAttribute && (el.hasAttribute('data-ad') || el.hasAttribute('data-ad-slot') || el.hasAttribute('data-ad-client'))) return true;
+    } catch {}
+    for (const text of attrs) {
+      for (const token of tokenizeAdText(text)) {
+        if (AD_TOKENS.has(token)) return true;
+      }
+    }
+    return false;
+  }
+  function smartTarget(hit) {
+    if (!hit || !hit.el || !hit.doc || hit.el.nodeType !== 1) return hit;
+    const doc = hit.doc;
+    let cur = hit.el, best = hit.el;
+    for (let depth = 0; depth < 8 && cur && cur.nodeType === 1; depth++) {
+      if (isAdLikeEl(cur)) { best = cur; break; }
+      const parent = cur.parentElement;
+      if (!parent || parent === doc.body || parent === doc.documentElement) break;
+      cur = parent;
+    }
+    return best === hit.el ? hit : { ...hit, el: best };
+  }
+
+  // Pierces open shadow roots and same-origin iframes from a top-document point.
+  function deepHit(x, y) {
+    let doc = document, cx = x, cy = y, offX = 0, offY = 0;
+    let el = doc.elementFromPoint(cx, cy);
+    if (!el) return null;
+    const chain = [];
+    for (let guard = 0; guard < 24 && el; guard++) {
+      let sr = null;
+      try { sr = el.shadowRoot; } catch {}
+      if (sr) {
+        let inner = null;
+        try { inner = sr.elementFromPoint(cx, cy); } catch {}
+        if (inner && inner !== el) {
+          chain.push({ kind: 'shadow', sel: selectorFor(el, doc) });
+          doc = sr; el = inner; continue;
+        }
+      }
+      if (el.localName === 'iframe' || el.localName === 'frame') {
+        let idoc = null;
+        try { idoc = el.contentDocument; } catch {}
+        if (idoc) {
+          const frameEl = el;
+          const r = frameEl.getBoundingClientRect();
+          const ix = cx - r.left - frameEl.clientLeft, iy = cy - r.top - frameEl.clientTop;
+          let inner = null;
+          try { inner = idoc.elementFromPoint(ix, iy); } catch {}
+          if (inner) {
+            chain.push({ kind: 'iframe', sel: selectorFor(frameEl, doc) });
+            offX += r.left + frameEl.clientLeft; offY += r.top + frameEl.clientTop;
+            doc = idoc; el = inner;
+            cx = ix; cy = iy;
+            continue;
+          }
+        }
+      }
+      break;
+    }
+    return { el, doc, chain, offX, offY };
+  }
+  function selectorFromHit(hit) {
+    if (!hit || !hit.el) return '';
+    const parts = [];
+    for (const c of hit.chain || []) {
+      if (!c.sel) return '';
+      parts.push((c.kind === 'shadow' ? 'shadow(' : 'iframe(') + c.sel + ')');
+    }
+    const leaf = selectorFor(hit.el, hit.doc);
+    if (!leaf) return '';
+    parts.push(leaf);
+    return parts.join(' >>> ').slice(0, 2000);
+  }
+  function placeHighlight(hit) {
+    if (!pickBox) return;
+    if (!hit || !hit.el || !hit.el.isConnected) { pickBox.style.display = 'none'; return; }
+    let r;
+    try { r = hit.el.getBoundingClientRect(); } catch { pickBox.style.display = 'none'; return; }
+    if (!r || (r.width <= 0 && r.height <= 0)) { pickBox.style.display = 'none'; return; }
+    pickBox.style.display = 'block';
+    pickBox.style.left = Math.max(0, r.left + (hit.offX || 0)) + 'px';
+    pickBox.style.top = Math.max(0, r.top + (hit.offY || 0)) + 'px';
+    pickBox.style.width = Math.max(1, r.width) + 'px';
+    pickBox.style.height = Math.max(1, r.height) + 'px';
+  }
+  function updateBar() {
+    if (!pickTitle || !pickSel || !pickOk) return;
+    if (pickFrozen) {
+      pickTitle.textContent = 'Hide this element on this site? · ↑/↓ adjust';
+      pickSel.textContent = pickSelector || '—';
+      pickOk.disabled = !pickSelector;
+    } else {
+      pickTitle.textContent = 'Element picker: click the element to hide';
+      pickSel.textContent = pickSelector || 'Hover a page element · Esc to cancel';
+      pickOk.disabled = true;
+    }
+  }
+  function inPickerUi(e) {
+    if (!pickHost) return false;
+    if (e.target === pickHost) return true;
+    try { return !!(e.composedPath && e.composedPath()[0] === pickHost); } catch { return false; }
+  }
+  function onPickMove(e) {
+    if (!picking || pickFrozen) return;
+    if (inPickerUi(e)) return;
+    const raw = deepHit(e.clientX, e.clientY);
+    if (!raw) return;
+    const hit = smartTarget(raw);
+    pickHover = hit;
+    pickSelector = selectorFromHit(hit);
+    placeHighlight(hit);
+    updateBar();
+  }
+  function setFrozenTarget(hit) {
+    pickFrozen = hit;
+    pickSelector = selectorFromHit(hit);
+    if (!pickSelector) return false;
+    placeHighlight(hit);
+    updateBar();
+    return true;
+  }
+  function widenPick() {
+    if (!picking || !pickFrozen || !pickFrozen.el) return;
+    const doc = pickFrozen.doc || document;
+    const parent = pickFrozen.el.parentElement;
+    if (!parent || parent === doc.body || parent === doc.documentElement) return;
+    const next = { ...pickFrozen, el: parent };
+    pickStack.push(parent);
+    setFrozenTarget(next);
+  }
+  function narrowPick() {
+    if (!picking || !pickFrozen || pickStack.length <= 1) return;
+    pickStack.pop();
+    const next = { ...pickFrozen, el: pickStack[pickStack.length - 1] };
+    setFrozenTarget(next);
+  }
+  function showToast(text) {
+    try {
+      const host = document.createElement('nova-shield-toast');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+      const root = host.attachShadow({ mode: 'closed' });
+      const st = document.createElement('style'); st.textContent = PICK_STYLE;
+      const d = document.createElement('div'); d.className = 'toast'; d.textContent = String(text || '');
+      root.append(st, d);
+      document.documentElement.appendChild(host);
+      setTimeout(() => { try { host.remove(); } catch {} }, 2400);
+    } catch {}
+  }
+  function stopPicker() {
+    picking = false; pickFrozen = null; pickHover = null; pickSelector = ''; pickStack = [];
+    try { pickHost?.remove(); } catch {}
+    pickHost = pickRoot = pickBox = pickBar = pickTitle = pickSel = pickOk = null;
+  }
+  function confirmPick() {
+    if (!picking || !pickFrozen || !pickSelector) return;
+    const selector = pickSelector;
+    stopPicker();
+    ipcRenderer.invoke('adblock-picker-result', { selector }).then(res => {
+      if (res && res.ok) showToast('Element hidden on ' + (res.host || 'this site'));
+      else showToast((res && res.error) || 'Could not hide that element');
+    }).catch(() => showToast('Could not hide that element'));
+  }
+  function startPicker() {
+    if (window.top !== window) return;
+    if (picking) stopPicker();
+    if (!document.documentElement) { setTimeout(startPicker, 50); return; }
+    picking = true; pickFrozen = null; pickHover = null; pickSelector = ''; pickStack = [];
+    pickHost = document.createElement('nova-shield-picker');
+    pickHost.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    pickRoot = pickHost.attachShadow({ mode: 'closed' });
+    const st = document.createElement('style'); st.textContent = PICK_STYLE;
+    pickBox = document.createElement('div'); pickBox.className = 'hl';
+    pickBar = document.createElement('div'); pickBar.className = 'bar';
+    const txt = document.createElement('div'); txt.className = 'txt';
+    pickTitle = document.createElement('div'); pickTitle.className = 'ttl';
+    pickSel = document.createElement('div'); pickSel.className = 'sel';
+    txt.append(pickTitle, pickSel);
+    pickOk = document.createElement('button'); pickOk.className = 'pri'; pickOk.textContent = 'Block element'; pickOk.disabled = true;
+    pickOk.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); confirmPick(); });
+    const cancel = document.createElement('button'); cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); stopPicker(); });
+    pickBar.addEventListener('mousedown', e => e.stopPropagation());
+    pickBar.addEventListener('click', e => e.stopPropagation());
+    pickBar.append(txt, pickOk, cancel);
+    pickRoot.append(st, pickBox, pickBar);
+    document.documentElement.appendChild(pickHost);
+    updateBar();
+  }
+  function pickerBlockEvent(e) {
+    if (!picking) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    try { e.stopImmediatePropagation(); } catch {}
+    return true;
+  }
+  window.addEventListener('mousemove', e => {
+    if (!picking) return;
+    if (inPickerUi(e)) return;
+    onPickMove(e);
+  }, true);
+  window.addEventListener('mousedown', e => {
+    if (!picking) return;
+    if (inPickerUi(e)) return; // our own bar buttons
+    pickerBlockEvent(e);
+  }, true);
+  window.addEventListener('click', e => {
+    if (!picking) return;
+    if (inPickerUi(e)) return; // handled by the bar button listeners
+    if (!pickerBlockEvent(e)) return;
+    if (pickFrozen) return;
+    const raw = deepHit(e.clientX, e.clientY);
+    if (!raw) return;
+    const hit = smartTarget(raw);
+    const sel = selectorFromHit(hit);
+    if (!sel) return;
+    pickStack = [hit.el];
+    pickFrozen = hit; pickSelector = sel;
+    placeHighlight(hit);
+    updateBar();
+  }, true);
+  window.addEventListener('dblclick', e => { if (picking && !inPickerUi(e)) pickerBlockEvent(e); }, true);
+  window.addEventListener('contextmenu', e => { if (picking && !inPickerUi(e)) pickerBlockEvent(e); }, true);
+  window.addEventListener('keydown', e => {
+    if (!picking) return;
+    pickerBlockEvent(e);
+    if (e.key === 'Escape') { stopPicker(); return; }
+    if (e.key === 'ArrowUp') { widenPick(); return; }
+    if (e.key === 'ArrowDown') { narrowPick(); return; }
+  }, true);
+  const pickerReposition = () => { if (picking && pickFrozen) placeHighlight(pickFrozen); };
+  window.addEventListener('scroll', pickerReposition, true);
+  window.addEventListener('resize', pickerReposition, true);
+  ipcRenderer.on('adblock-picker-start', () => { try { startPicker(); } catch {} });
+})();
+
 try {
   contextBridge.executeInMainWorld({
     func: ask => {

@@ -94,6 +94,22 @@ contextBridge.exposeInMainWorld('novaBridge', {
   getSiteInfo:         d => ipcRenderer.invoke('get-site-info',     d),
   getSuggestions:      d => ipcRenderer.invoke('get-suggestions',   d),
 
+  // ── Nova Shield — native adblocker ────────────────────────────────────────
+  getAdblockState:       () => ipcRenderer.invoke('adblock-get-state'),
+  getAdblockStats:       d  => ipcRenderer.invoke('adblock-get-stats',        d),
+  adblockSetEnabled:     d  => ipcRenderer.invoke('adblock-set-enabled',      d),
+  adblockSetSiteMode:    d  => ipcRenderer.invoke('adblock-set-site-mode',    d),
+  adblockSetListEnabled: d  => ipcRenderer.invoke('adblock-set-list-enabled', d),
+  adblockAddList:        d  => ipcRenderer.invoke('adblock-add-list',         d),
+  adblockRemoveList:     d  => ipcRenderer.invoke('adblock-remove-list',      d),
+  adblockUpdateLists:    () => ipcRenderer.invoke('adblock-update-lists'),
+  adblockValidateCustom: d  => ipcRenderer.invoke('adblock-validate-custom',  d),
+  adblockSetCustom:      d  => ipcRenderer.invoke('adblock-set-custom',       d),
+  adblockStartPicker:    d  => ipcRenderer.invoke('adblock-picker-start',     d),
+  adblockClearPicker:    d  => ipcRenderer.invoke('adblock-clear-picker',     d),
+  onAdblockState:        cb => ipcRenderer.on('adblock-state', (_e, d) => cb(d)),
+  onAdblockStats:        cb => ipcRenderer.on('adblock-stats', (_e, d) => cb(d)),
+
   // ── Split screen ──────────────────────────────────────────────────────────
   // Shortcuts
   openLocalFile:    () => ipcRenderer.invoke('open-local-file'),
